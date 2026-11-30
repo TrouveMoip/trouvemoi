@@ -918,10 +918,11 @@ DO UPDATE SET
       [phone, code, expiresAt]
     );
 
-    const smsResult = await sendSMS(
-      phone,
-      `Votre code TrouveMoi est : ${code}. Il expire dans 10 minutes.`
-    );
+    const smsResult = await envoyerMessageIntelligent(
+  phone,
+  `Votre code TrouveMoi est : ${code}. Il expire dans 10 minutes.`,
+  code
+);
 
     if (smsResult?.error) {
       await pool.query(
