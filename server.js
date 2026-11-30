@@ -202,7 +202,60 @@ async function sendSMS(telephone, message) {
     return { error: true };
   }
 }
+// --- FONCTION D'ENVOI WHATSAPP (via Infobip) ---
+async function sendWhatsAppInfobip(telephone, codeOtp) {
+  if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
+    console.error("❌ Infobip WhatsApp non configuré");
+    return { error: "Configuration manquante" };
+  }
 
+  try {
+    // 1. On nettoie le numéro pour avoir le format 229XXXXXXXX
+    let cleanPhone = String(telephone).replace(/\D/g, "");
+    if (cleanPhone.startsWith("00")) cleanPhone = cleanPhone.substring(2);
+    if (!cleanPhone.startsWith("229")) cleanPhone = "229" + cleanPhone;
+
+    const url = `https://${process.env.INFOBIP_BASE_URL}/whatsapp/1/message/template`;
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Authorization": `App ${process.env.INFOBIP_API_KEY}`,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({
+        messages: [{
+          from: "447860088970", // ⚠️ Le numéro fourni par Infobip pour les tests
+          to: cleanPhone,
+          content: {
+            templateName: "test_whatsapp_template_en", // ⚠️ Le nom de ton template
+            templateData: {
+              body: {
+                placeholders: [codeOtp] // 👈 C'est ici qu'on met le code OTP (ou le nom du client)
+              }
+            },
+            language: "en" // ⚠️ La langue de ton template
+          }
+        }]
+      })
+    });
+
+    const data = await response.json();
+    console.log("📱 WhatsApp Infobip réponse :", JSON.stringify(data));
+
+    // On vérifie si le message a été accepté (groupId 1 = PENDING)
+    if (data.messages && data.messages[0] && data.messages[0].status?.groupId === 1) {
+      return { success: true };
+    } else {
+      console.error("❌ WhatsApp erreur :", data.messages?.[0]?.status?.description);
+      return { error: true };
+    }
+  } catch (error) {
+    console.error("❌ Erreur WhatsApp Infobip :", error.message);
+    return { error: true };
+  }
+}
 // --- FONCTION D'ENVOI DE NOTIFICATIONS PUSH (Désactivée) ---
 async function sendPushNotification(title, body) {
   return; // ✅ Firebase retiré
