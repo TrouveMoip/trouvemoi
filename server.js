@@ -545,6 +545,7 @@ function page(title, content, proConnected, meta = {}) {
     <html lang="fr">
     <head>
       <meta charset="UTF-8">
+      <meta name="facebook-domain-verification" content="587hqi21msmfo6nncgu08mzvsqlvba" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>${escapeHtml(pageTitle)}</title>
       <link rel="manifest" href="/manifest.json">
