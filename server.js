@@ -256,6 +256,29 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
     return { error: true };
   }
 }
+async function envoyerMessageIntelligent(telephone, messageTexte, codeOtp = null) {
+  // 1. Si on a un code OTP, on tente WhatsApp via Infobip
+  if (codeOtp) {
+    const waResult = await sendWhatsAppInfobip(telephone, codeOtp);
+    if (waResult && waResult.success) {
+      console.log(`✅ OTP envoyé à ${telephone} via WhatsApp (Infobip)`);
+      return { canal: "whatsapp", success: true };
+    }
+    console.log(`⚠️ WhatsApp échoué, on bascule sur SMS...`);
+  }
+
+  // 2. Fallback : on envoie par SMS
+  const smsResult = await sendSMS(telephone, messageTexte);
+  
+  // On vérifie que la fonction SMS n'a pas renvoyé d'erreur
+  if (smsResult && !smsResult.error) {
+    console.log(`✅ Message envoyé à ${telephone} via SMS`);
+    return { canal: "sms", success: true };
+  }
+
+  console.log(`❌ Échec total d'envoi à ${telephone}`);
+  return { success: false };
+}
 // --- FONCTION D'ENVOI DE NOTIFICATIONS PUSH (Désactivée) ---
 async function sendPushNotification(title, body) {
   return; // ✅ Firebase retiré
