@@ -115,22 +115,30 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
       }).join("");
 
       const content = `
-        <div style="background: white; border-radius: 24px; padding: 40px 20px; margin-bottom: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 40px;">
-          <div style="flex: 1 1 400px;">
-            <div style="background: #eff6ff; color: #1e40af; padding: 6px 16px; border-radius: 20px; font-weight: 700; display:inline-block; margin-bottom: 20px;">Déjà ${totalAllPros} pros vérifiés</div>
-            <h1 style="font-size: 38px; color: #1e3a8a;">Trouvez le professionnel <span style="color: #f59e0b;">qu'il vous faut.</span></h1>
-            <a href="/recherche" class="button" style="background: #f59e0b; font-size: 18px; padding: 16px 40px; border-radius: 50px;">🔍 Rechercher un pro</a>
-          </div>
-          <div style="flex: 1 1 400px; position: relative; min-height: 350px;">
-            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_600/v1793214672/ali-mkumbwa-PxlKOcj0a3Q-unsplash_1.jpg" style="width: 85%; height: 320px; object-fit: cover; border-radius: 24px; margin-left: auto; display:block;">
-            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_500/v1793214724/ali-mkumbwa-1SAFRlUY0lk-unsplash.jpg" style="width: 55%; height: 220px; object-fit: cover; border-radius: 20px; position: absolute; bottom: 0px; left: 0px; border: 4px solid white;">
-          </div>
-        </div>
-        
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; max-width: 800px; margin: 50px auto;">
-          <a href="/devenir-professionnel" style="background: #2563eb; color: white; padding: 24px; border-radius: 16px; text-decoration: none; text-align: center; font-weight: 700;">👤 Devenir professionnel</a>
-          <a href="/emplois" style="background: #10b981; color: white; padding: 24px; border-radius: 16px; text-decoration: none; text-align: center; font-weight: 700;">💼 Offres d'emploi</a>
-        </div>
+        <div style="background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
+  <div style="flex: 1 1 380px;">
+    <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés au Bénin</div>
+    <h1 style="font-size: 40px; color: white; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #fbbf24;">qu'il vous faut.</span></h1>
+    <p style="color: #dbeafe; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
+    <form action="/recherche" method="GET" style="display:flex; flex-wrap:wrap; gap:10px; background:white; padding:10px; border-radius:18px; max-width:520px;">
+      <input name="profession" placeholder="Métier (ex : plombier)" aria-label="Métier recherché" style="flex:1 1 160px; margin:0; border:none; background:#f1f5f9;">
+      <input name="city" placeholder="Ville" aria-label="Ville" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
+      <button type="submit" style="background:#f59e0b; color:#1e1b0b; margin:0; padding:14px 24px;">🔍 Rechercher</button>
+    </form>
+    <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#bfdbfe; font-size:13px; font-weight:600;">
+      <span>🛡️ Profils vérifiés</span><span>⭐ Avis clients</span><span>📞 Contact direct</span>
+    </div>
+  </div>
+  <div style="flex: 1 1 320px; position: relative; min-height: 340px;">
+    <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_600/v1793214672/ali-mkumbwa-PxlKOcj0a3Q-unsplash_1.jpg" alt="Professionnel au travail" style="width: 85%; height: 300px; object-fit: cover; border-radius: 24px; margin-left: auto; display: block; border: 4px solid rgba(255,255,255,0.25);">
+    <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_500/v1793214724/ali-mkumbwa-1SAFRlUY0lk-unsplash.jpg" alt="Artisan" style="width: 52%; height: 200px; object-fit: cover; border-radius: 20px; position: absolute; bottom: 0; left: 0; border: 4px solid white; box-shadow: 0 12px 28px rgba(0,0,0,0.3);">
+  </div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; max-width: 800px; margin: 36px auto;">
+  <a href="/devenir-professionnel" style="background: white; color: #1e3a8a; padding: 22px; border-radius: 18px; text-decoration: none; text-align: center; font-weight: 700; border: 1px solid #dbeafe; box-shadow: 0 8px 20px -10px rgba(30,64,175,0.25);">👤 Devenir professionnel<br><span style="font-size:12px; color:#64748b; font-weight:500;">Gagnez en visibilité</span></a>
+  <a href="/emplois" style="background: white; color: #047857; padding: 22px; border-radius: 18px; text-decoration: none; text-align: center; font-weight: 700; border: 1px solid #a7f3d0; box-shadow: 0 8px 20px -10px rgba(16,185,129,0.3);">💼 Offres d'emploi<br><span style="font-size:12px; color:#64748b; font-weight:500;">Trouvez votre prochain poste</span></a>
+</div>
 
         <div class="alert alert-animated" style="text-align: center;"><strong>⚠️ ATTENTION :</strong> Ne payez jamais un professionnel avant de l'avoir rencontré.</div>
         <h2 style="text-align: center; margin: 40px 0 20px 0;">Derniers professionnels inscrits</h2>
