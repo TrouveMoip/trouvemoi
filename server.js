@@ -673,14 +673,14 @@ function page(title, content, proConnected, meta = {}) {
     <body>
       <header>
         <div class="header-content">
-          <a href="/" style="color:white; text-decoration:none; font-size:24px; font-weight:900;">TrouveMoi</a>
+       <a href="/" class="logo" aria-label="TrouveMoi - Accueil">Trouve<span>Moi</span></a>
           <nav>
             <div class="desktop-menu">
               <a href="/">Professionnels</a>
               <a href="/emplois">Emploi</a>
               ${!proConnected ? `<a href="/devenir-professionnel">Devenir pro</a>` : `<a href="/publier-emploi">Publier une offre</a>`}
               <a href="/mes-favoris">❤️ Favoris</a>
-              <a href="/mon-espace-pro">Espace pro</a>
+              <a href="/mon-espace-pro" class="nav-cta">Espace pro</a>
               <a href="/mon-compte">Mon compte</a>
               <a href="/contact">Contact</a> 
               <a href="/suivi">Suivi</a>  
