@@ -1707,6 +1707,9 @@ await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_log
     // 3. Ajout des colonnes pour le verrouillage des dossiers (Candidatures)
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_to INTEGER REFERENCES admin_users(id)`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS processed_by INTEGER REFERENCES admin_users(id)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMPTZ`);
+await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ`);
+await pool.query(`ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS required_documents TEXT`);
 
     // 4. Ajout de la colonne pour la traçabilité dans le journal
     await pool.query(`ALTER TABLE admin_logs ADD COLUMN IF NOT EXISTS admin_email VARCHAR(255)`);
