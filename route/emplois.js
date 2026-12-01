@@ -219,9 +219,9 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
     const contactEmail = String(req.body.contact_email || "").trim().slice(0, 254);
     
     await pool.query(
-      `UPDATE job_offers SET company_name = $1, job_title = $2, city = $3, contract_type = $4, description = $5, contact_phone = $6, contact_whatsapp = $7, contact_email = $8, status = 'pending' WHERE id = $9 AND pro_id = $10`,
-      [req.body.company_name, req.body.job_title, req.body.city, req.body.contract_type, req.body.description, contactPhone, contactWhatsapp, contactEmail || null, id, proConnected.pro.id]
-    );
+  `UPDATE job_offers SET company_name = $1, job_title = $2, city = $3, contract_type = $4, description = $5, contact_phone = $6, contact_whatsapp = $7, contact_email = $8, required_documents = $9, status = 'pending' WHERE id = $10 AND pro_id = $11`,
+  [req.body.company_name, req.body.job_title, req.body.city, req.body.contract_type, req.body.description, contactPhone, contactWhatsapp, contactEmail || null, String(req.body.required_documents || "").trim().slice(0, 1000) || null, id, proConnected.pro.id]
+);
     await logAdminAction("job_edited_by_pro", "job", id, `Offre modifiee par ${proConnected.pro.full_name}`);
     res.redirect(303, "/mon-espace-pro");
   });
