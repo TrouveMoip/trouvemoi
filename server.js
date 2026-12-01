@@ -649,9 +649,11 @@ function page(title, content, proConnected, meta = {}) {
         .alert-animated { animation: pulse-alert 2s infinite; background-color: #fef2f2 !important; border: 2px solid #ef4444 !important; color: #991b1b !important; font-weight: 700; }
         footer { background: linear-gradient(180deg, #0b1220 0%, #0f172a 100%); color: #94a3b8; padding: 64px 20px 24px; margin-top: 80px; border-top: 3px solid #f59e0b; }
         .footer-content { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 32px; }
-        .footer-col h4 { color: white; margin-bottom: 16px; font-size: 15px; text-transform: uppercase; font-weight: 800; }
+        .footer-col h4 { color: white; margin-bottom: 16px; font-size: 13px; text-transform: uppercase; font-weight: 800; letter-spacing: 1.2px; }
+        .footer-brand { color: white; font-size: 24px; font-weight: 800; letter-spacing: -0.8px; margin-bottom: 10px; }
+        .footer-brand span { color: #fbbf24; }
         .footer-col a { display: block; color: #94a3b8; text-decoration: none; padding: 6px 0; font-size: 14px; transition: color 0.2s; }
-        .footer-col a:hover { color: white; }
+        .footer-col a:hover { color: white; padding-left: 4px; }
         .footer-bottom { max-width: 1200px; margin: 32px auto 0; padding-top: 24px; border-top: 1px solid #1e293b; text-align: center; font-size: 13px; color: #64748b; }
         .desktop-menu { display: flex; gap: 6px; align-items: center; }
         .mobile-menu { display: none; }
