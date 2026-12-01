@@ -218,7 +218,11 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, safeCoord, cl
         await client.query("ROLLBACK");
         return res.status(400).send(page("Erreur", "<h2>Paiement non confirmé. Si vous avez été débité, contactez-nous.</h2><a href='/contact'>Contact</a>", proConnected));
       }
-
+      const claimed = await client.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'agency', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [transactionId, proConnected.pro.id]);
+if (!claimed.rowCount) {
+  await client.query("ROLLBACK");
+  return res.status(400).send(page("Erreur", "<h2>Cette transaction a déjà été utilisée.</h2><a href='/mon-espace-pro/agences'>Retour</a>", proConnected));
+}
       await client.query(
         `INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3)`,
         [proConnected.pro.id, transactionId, 1500]
