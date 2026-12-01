@@ -625,6 +625,10 @@ function page(title, content, proConnected, meta = {}) {
         .secondary { background: white; color: #4b5563; border: 1px solid #d1d5db; } .secondary:hover { background: #f3f4f6; color: #111827; }
         .warning { background: #f59e0b; } .warning:hover { background: #d97706; box-shadow: 0 10px 15px -3px rgba(245, 158, 11, 0.3); }
         .success { background: #10b981; } .success:hover { background: #059669; box-shadow: 0 10px 15px -3px rgba(16, 185, 129, 0.3); }
+        .button.secondary, button.secondary { font-weight: 600; }
+        .button.whatsapp, .whatsapp { color: white; font-weight: 700; }
+        button:disabled, .button[disabled] { opacity: .55; cursor: not-allowed; transform: none; box-shadow: none; }
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
         .whatsapp { background: #25d366; } .whatsapp:hover { background: #1da851; box-shadow: 0 10px 15px -3px rgba(37, 211, 102, 0.3); }
         .pros-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 24px; }
         .pro-card { background: white; border-radius: 20px; padding: 24px; border: 1px solid #f1f5f9; box-shadow: 0 4px 15px rgba(0,0,0,0.03); display: flex; flex-direction: column; transition: all 0.3s ease; position: relative; overflow: hidden; }
