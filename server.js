@@ -602,6 +602,9 @@ function page(title, content, proConnected, meta = {}) {
       ${canonicalUrl ? `<link rel="canonical" href="${escapeHtml(canonicalUrl)}">` : ""}
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
+        html { scroll-behavior: smooth; }
+::selection { background: #bfdbfe; color: #0f172a; }
+img { max-width: 100%; }
         body { 
          font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
           padding: 0; background: #f5f7fb; color: #1e293b; line-height: 1.65; -webkit-font-smoothing: antialiased;
