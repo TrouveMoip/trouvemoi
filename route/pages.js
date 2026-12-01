@@ -428,7 +428,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
         const waNumber = /^\d{8,10}$/.test(cleanWa) ? "229" + cleanWa : null;
         contactButtons = `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px;">
           <a class="button" href="tel:+229${escapeHtml(cleanPhone)}" onclick="fetch('/api/track-agency/${agency.id}/phone', {method:'POST', keepalive:true})" style="margin: 0; background: #e0e7ff; color: #1e3a8a;">📞 Appeler</a>
-          ${waNumber ? `<a class="button whatsapp" href="https://wa.me/${waNumber}" onclick="fetch('/api/track-agency/${agency.id}/wa', {method:'POST', keepalive:true})" target="_blank" style="margin: 0;">💬 WhatsApp</a>` : ""}
+          ${waNumber ? `<a class="button whatsapp" href="https://wa.me/${waNumber}?text=${waInfoText(agency, agency.address || agency.name)}" onclick="fetch('/api/track-agency/${agency.id}/wa', {method:'POST', keepalive:true})" target="_blank" style="margin: 0;">💬 WhatsApp</a>` : ""}
         </div>`;
       }
 
