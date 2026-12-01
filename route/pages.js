@@ -401,7 +401,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
 
           ${similarHtml ? `<div style="margin-top: 24px;"><h2>Vous aimerez aussi...</h2>${similarHtml}</div>` : ""}
         </div>`;
-      res.send(page(displayName, content, proConnected, { title: `${displayName} - ${person.profession}` }));
+        res.send(page(displayName, content, proConnected, { title: `${displayName} - ${person.profession}`, description: `${displayName}, ${person.profession} à ${person.city}. Consultez le profil, les avis et contactez ce professionnel vérifié sur TrouveMoi.` }));
     } catch (error) { res.status(500).send(page("Erreur", "<h2>Erreur.</h2>", null)); }
   });
 
