@@ -122,6 +122,8 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
           
           <label>Description *</label>
           <textarea name="description" required maxlength="5000" rows="6"></textarea>
+          <label>Dossier à fournir (optionnel)</label>
+<textarea name="required_documents" maxlength="1000" rows="3" placeholder="Ex : CV, lettre de motivation, copie de la pièce d'identité, diplômes"></textarea>
           
           <h3 style="margin-top:20px;">Comment les candidats vous contactent</h3>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
