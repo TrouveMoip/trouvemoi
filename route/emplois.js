@@ -67,7 +67,7 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
             
             <div style="display:flex; gap:10px; margin-top:16px; border-top:1px solid #e5e7eb; padding-top:16px;">
               ${cleanPhone ? `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#e0e7ff; color:#1e3a8a; font-size:13px; padding:8px 16px; margin:0;">📞 Appeler</a>` : ""}
-              ${cleanWa ? `<a href="https://wa.me/229${escapeHtml(cleanWa)}" target="_blank" class="button whatsapp" style="font-size:13px; padding:8px 16px; margin:0;">💬 WhatsApp</a>` : ""}
+              ${cleanWa ? `<a href="https://wa.me/229${escapeHtml(cleanWa)}?text=${encodeURIComponent(`Bonjour, je souhaite postuler à l'offre "${job.job_title}" vue sur *TrouveMoi*. Je suis disponible pour un entretien.`)}" target="_blank" class="button whatsapp" style="font-size:13px; padding:8px 16px; margin:0;">💬 WhatsApp</a>` : ""}
               ${job.contact_email ? `<a href="mailto:${escapeHtml(job.contact_email)}" class="button secondary" style="font-size:13px; padding:8px 16px; margin:0;">✉️ E-mail</a>` : ""}
             </div>
           </article>
@@ -274,7 +274,7 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
         contactButtons += `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#e0e7ff; color:#1e3a8a; width:100%; margin-bottom:10px;">📞 Appeler</a>`;
       }
       if (cleanWa) {
-        contactButtons += `<a href="https://wa.me/229${escapeHtml(cleanWa)}?text=${encodeURIComponent("Bonjour, je vous contacte via TrouveMoi au sujet de votre offre d'emploi.")}" target="_blank" class="button whatsapp" style="width:100%; margin-bottom:10px;">💬 WhatsApp</a>`;
+        contactButtons += `<a href="https://wa.me/229${escapeHtml(cleanWa)}?text=${encodeURIComponent(`Bonjour, je souhaite postuler à l'offre "${job.job_title}" vue sur *TrouveMoi*. Je suis disponible pour un entretien.`)}" target="_blank" class="button whatsapp" style="width:100%; margin-bottom:10px;">💬 WhatsApp</a>`;
       }
       if (job.contact_email) {
         contactButtons += `<a href="mailto:${escapeHtml(job.contact_email)}?subject=${encodeURIComponent("Candidature - " + job.job_title)}" class="button secondary" style="width:100%;">✉️ Envoyer un e-mail</a>`;
