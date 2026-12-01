@@ -540,6 +540,7 @@ async function cleanupExpiredDossiers() {
 function page(title, content, proConnected, meta = {}) {
   const pageTitle = `${meta.title || title} - TrouveMoi`;
   const canonicalUrl = meta.canonical ? `${APP_URL}${meta.canonical}` : null;
+  const metaDesc = String(meta.description || "TrouveMoi : trouvez des professionnels vérifiés au Bénin (artisans, prestataires, services) et contactez-les directement par appel ou WhatsApp.").slice(0, 160);
   return `
     <!DOCTYPE html>
     <html lang="fr">
@@ -589,6 +590,12 @@ function page(title, content, proConnected, meta = {}) {
   })();
 </script>
       <meta name="theme-color" content="#0b1f4d">
+      <meta name="description" content="${escapeHtml(metaDesc)}">
+      <meta property="og:type" content="website">
+      <meta property="og:site_name" content="TrouveMoi">
+      <meta property="og:title" content="${escapeHtml(pageTitle)}">
+      <meta property="og:description" content="${escapeHtml(metaDesc)}">
+      <meta property="og:locale" content="fr_FR">
       <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -714,7 +721,7 @@ function page(title, content, proConnected, meta = {}) {
           </nav>
         </div>
       </header>
-      <main>${content}</main>
+     <main id="contenu">${content}</main>
       
       <footer>
         <div class="footer-content">
