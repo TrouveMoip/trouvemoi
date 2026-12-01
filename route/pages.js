@@ -156,9 +156,19 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
     } catch (error) { res.status(500).send(page("Erreur", "<h2>Une erreur technique est survenue.</h2>", null)); }
   });
 
-  // ==========================================
+  router.get("/api/suggest", async (req, res) => {
+  const col = { profession: "profession", city: "city", neighborhood: "neighborhood" }[req.query.f];
+  const q = String(req.query.q || "").trim().slice(0, 40);
+  if (!col || q.length < 3) return res.json([]);
+  try {
+    const r = await pool.query(
+      `SELECT DISTINCT INITCAP(TRIM(${col})) AS v FROM professional_applications WHERE status = 'approved' AND ${col} ILIKE $1 ORDER BY v LIMIT 8`,
+      [q.replace(/[%_\\]/g, "") + "%"]
+    );
+    res.json(r.rows.map(x => x.v));
+  } catch (e) { res.json([]); }
+});
   // 2. PAGE DE RECHERCHE
-  // ==========================================
   router.get("/recherche", async (req, res) => {
     try {
       const proConnected = await getConnectedPro(req);
