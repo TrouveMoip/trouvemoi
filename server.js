@@ -856,25 +856,43 @@ if ((form.getAttribute("enctype") || "").toLowerCase() === "multipart/form-data"
   });
 </script>
 <script>
-document.querySelectorAll('input[data-suggest]').forEach(function(inp,i){
-  var dl=document.createElement('datalist');
-  dl.id='sugg-'+i;
-  document.body.appendChild(dl);
-  inp.setAttribute('list',dl.id);
+document.querySelectorAll('input[data-suggest]').forEach(function(inp){
+  var box=document.createElement('div');
+  box.style.cssText='position:fixed;z-index:99999;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 10px 25px rgba(0,0,0,.2);display:none;max-height:240px;overflow-y:auto;';
+  document.body.appendChild(box);
   var t;
+  function hide(){box.style.display='none';}
+  function place(){
+    var r=inp.getBoundingClientRect();
+    box.style.left=r.left+'px';
+    box.style.top=(r.bottom+4)+'px';
+    box.style.width=Math.max(r.width,180)+'px';
+  }
   inp.addEventListener('input',function(){
     clearTimeout(t);
     var q=inp.value.trim();
-    if(q.length<3){dl.innerHTML='';return;}
+    if(q.length<3){hide();return;}
     t=setTimeout(function(){
       fetch('/api/suggest?f='+inp.dataset.suggest+'&q='+encodeURIComponent(q))
         .then(function(r){return r.json();})
         .then(function(list){
-          dl.innerHTML='';
-          list.forEach(function(v){var o=document.createElement('option');o.value=v;dl.appendChild(o);});
+          if(!list.length){hide();return;}
+          box.innerHTML='';
+          list.forEach(function(v){
+            var o=document.createElement('div');
+            o.textContent=v;
+            o.style.cssText='padding:12px 14px;cursor:pointer;font-size:15px;color:#0f172a;border-bottom:1px solid #f1f5f9;';
+            o.addEventListener('mousedown',function(e){e.preventDefault();inp.value=v;hide();});
+            o.addEventListener('touchstart',function(){inp.value=v;hide();},{passive:true});
+            box.appendChild(o);
+          });
+          place();
+          box.style.display='block';
         });
     },200);
   });
+  inp.addEventListener('blur',function(){setTimeout(hide,150);});
+  window.addEventListener('scroll',hide,{passive:true});
 });
 </script>
     </body>
