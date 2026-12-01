@@ -206,15 +206,15 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
             <div style="display: grid; grid-template-columns: 1fr; gap: 16px;">
               <div>
                 <label class="fancy-label">1. Photo de votre visage *</label>
-                <input name="photo_profil" id="photo_profil" type="file" accept="image/*" required class="fancy-input" style="padding:10px; background:#fff;">
+              <input name="photo_profil" id="photo_profil" type="file" accept="image/*" capture="user" required class="fancy-input" style="padding:10px; background:#fff;">
               </div>
               <div>
                 <label class="fancy-label">2. Photo de la pièce d'identité (Recto) *</label>
-                <input name="photo_identite" id="photo_identite" type="file" accept="image/*" required class="fancy-input" style="padding:10px; background:#fff;">
+               <input name="photo_identite" id="photo_identite" type="file" accept="image/*" capture="environment" required class="fancy-input" style="padding:10px; background:#fff;">
               </div>
               <div>
                 <label class="fancy-label">3. Photo KYC (Visage + Pièce ensemble) *</label>
-                <input name="photo_kyc" id="photo_kyc" type="file" accept="image/*" required class="fancy-input" style="padding:10px; background:#fff;">
+              <input name="photo_kyc" id="photo_kyc" type="file" accept="image/*" capture="user" required class="fancy-input" style="padding:10px; background:#fff;">
               </div>
             </div>
             
