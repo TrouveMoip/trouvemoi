@@ -629,7 +629,9 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
         const isReactivation = current.rows[0]?.status === 'suspended';
         
         if (isReactivation) {
-          await pool.query(`UPDATE professional_applications SET status = 'approved', processed_by = $1, assigned_to = NULL WHERE id = $2`, [adminId, id]);
+        await pool.query(`UPDATE professional_applications SET status = 'approved', processed_by = $1, assigned_to = NULL, assigned_at = NULL,
+  subscription_expires_at = CASE WHEN suspended_at IS NOT NULL AND subscription_status = 'active' AND subscription_expires_at IS NOT NULL THEN subscription_expires_at + (NOW() - suspended_at) ELSE subscription_expires_at END,
+  suspended_at = NULL WHERE id = $2`, [adminId, id]);
         } else {
           const newCode = `TM${crypto.randomInt(10000000, 99999999)}`;
           const referralCode = crypto.randomBytes(3).toString('hex');
