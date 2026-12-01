@@ -1298,8 +1298,7 @@ app.get("/don/verifier", async (req, res) => {
       `, null));
     }
 
-    const verification = await verifyKkiapayTransaction(transactionId);
-    
+const verification = await verifyKkiapayTransaction(transactionId, 100);    
     if (verification.success) {
       const claimed = await client.query(`INSERT INTO used_transactions (transaction_id, purpose) VALUES ($1, 'donation') ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [transactionId]);
 if (!claimed.rowCount) { await client.query("ROLLBACK"); return res.redirect(303, "/"); }
