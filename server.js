@@ -719,8 +719,8 @@ function page(title, content, proConnected, meta = {}) {
       <footer>
         <div class="footer-content">
           <div class="footer-col">
-            <h4>TrouveMoi</h4>
-            <p style="color:#94a3b8;font-size:14px; margin-bottom: 10px;">La plateforme beninoise de mise en relation.</p>
+            <div class="footer-brand">Trouve<span>Moi</span></div>
+            <p style="color:#94a3b8;font-size:14px; margin-bottom: 14px;">La plateforme béninoise de mise en relation entre clients et professionnels de confiance.</p>
             <a href="https://www.facebook.com/profile.php?id=61595327533405" target="_blank" style="display:inline-flex; align-items:center; justify-content:center; background:#1877F2; color:white; padding:10px 20px; border-radius:8px; text-decoration:none; font-weight:600; font-size:14px; margin-top:10px;">
               <svg width="18" height="18" fill="currentColor" viewBox="0 0 24 24" style="margin-right: 8px;"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg>
               Facebook
@@ -755,7 +755,7 @@ function page(title, content, proConnected, meta = {}) {
             <a href="mailto:contact@trouvemoi.bj">contact@trouvemoi.bj</a>
           </div>
         </div>
-        <div class="footer-bottom">&copy; ${new Date().getFullYear()} TrouveMoi. Tous droits reserves.</div>
+       <div class="footer-bottom">&copy; ${new Date().getFullYear()} TrouveMoi. Tous droits réservés. · Fait avec ❤️ au Bénin 🇧🇯</div>
       </footer>
       
       <script>
