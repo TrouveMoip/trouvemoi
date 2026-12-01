@@ -122,16 +122,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
     <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés au Bénin</div>
     <h1 style="font-size: 40px; color: white; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #fbbf24;">qu'il vous faut.</span></h1>
     <p style="color: #dbeafe; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
-    <form action="/recherche" method="GET" style="display:flex; flex-wrap:wrap; gap:10px; background:white; padding:10px; border-radius:18px; max-width:520px;">
-      <input name="profession" data-suggest="profession" autocomplete="off" placeholder="Métier (ex : plombier)" aria-label="Métier recherché" style="flex:1 1 160px; margin:0; border:none; background:#f1f5f9;">
-<input name="city" data-suggest="city" autocomplete="off" placeholder="Ville" aria-label="Ville" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
-<input name="neighborhood" data-suggest="neighborhood" autocomplete="off" placeholder="Quartier" aria-label="Quartier" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
-      <button type="submit" style="background:#f59e0b; color:#1e1b0b; margin:0; padding:14px 24px;">🔍 Rechercher</button>
-    </form>
-    <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
-  <a href="/recherche" style="color:#fde68a; font-size:13px; font-weight:700; text-decoration:underline;">⚙️ Recherche avancée (tri, note, distance)</a>
-<a href="#" onclick="event.preventDefault(); if(!navigator.geolocation){alert('Localisation non disponible.');return;} navigator.geolocation.getCurrentPosition(function(p){location.href='/recherche?sort=distance&lat='+p.coords.latitude+'&lng='+p.coords.longitude;},function(){alert('Impossible de vous localiser. Autorisez la position dans votre navigateur.');});" style="color:#bfdbfe; font-size:13px; font-weight:700; text-decoration:underline;">📍 Pros près de moi</a>
-</div>
+    <a href="/recherche" class="button" style="background:#16a34a; color:white; padding:16px 36px; font-size:17px; border-radius:14px; margin:0; display:inline-block;">🔍 Rechercher un professionnel</a>
     <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#bfdbfe; font-size:13px; font-weight:600;">
       <span>🛡️ Profils vérifiés</span><span>⭐ Avis clients</span><span>📞 Contact direct</span>
     </div>
