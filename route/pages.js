@@ -124,8 +124,13 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
     <form action="/recherche" method="GET" style="display:flex; flex-wrap:wrap; gap:10px; background:white; padding:10px; border-radius:18px; max-width:520px;">
       <input name="profession" placeholder="Métier (ex : plombier)" aria-label="Métier recherché" style="flex:1 1 160px; margin:0; border:none; background:#f1f5f9;">
       <input name="city" placeholder="Ville" aria-label="Ville" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
+      <input name="neighborhood" placeholder="Quartier" aria-label="Quartier" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
       <button type="submit" style="background:#f59e0b; color:#1e1b0b; margin:0; padding:14px 24px;">🔍 Rechercher</button>
     </form>
+    <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
+  <a href="/recherche" style="color:#fde68a; font-size:13px; font-weight:700; text-decoration:underline;">⚙️ Recherche avancée (tri, note, distance)</a>
+  <a href="/recherche?sort=distance" style="color:#bfdbfe; font-size:13px; font-weight:700; text-decoration:underline;">📍 Pros près de moi</a>
+</div>
     <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#bfdbfe; font-size:13px; font-weight:600;">
       <span>🛡️ Profils vérifiés</span><span>⭐ Avis clients</span><span>📞 Contact direct</span>
     </div>
