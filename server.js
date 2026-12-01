@@ -462,6 +462,8 @@ async function settlePayment({ dossierId, transactionId, amount, method, source 
     `, [transactionId, amount, method, dossierId]);
     if (!updated.rowCount) { await client.query("ROLLBACK"); return { ok: true, alreadyPaid: true }; }
     const dossier = updated.rows[0];
+    const claimed = await client.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'registration', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [String(transactionId), dossierId]);
+if (!claimed.rowCount) { await client.query("ROLLBACK"); return { ok: false, reason: "transaction_already_used" }; }
     if (dossier.referred_by) {
       const parrain = await client.query(`SELECT id FROM professional_applications WHERE referral_code = $1`, [dossier.referred_by]);
       if (parrain.rows.length) { await client.query(`UPDATE professional_applications SET referral_balance = referral_balance + $1, updated_at = NOW() WHERE id = $2`, [REFERRAL_BONUS, parrain.rows[0].id]); }
