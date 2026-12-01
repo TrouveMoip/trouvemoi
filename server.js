@@ -856,36 +856,25 @@ if ((form.getAttribute("enctype") || "").toLowerCase() === "multipart/form-data"
   });
 </script>
 <script>
-document.querySelectorAll('input[data-suggest]').forEach(function(inp){
-  var box=document.createElement('div');
-  box.style.cssText='position:absolute;z-index:999;background:#fff;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,.15);display:none;min-width:180px;max-height:220px;overflow:auto;';
-  document.body.appendChild(box);
+document.querySelectorAll('input[data-suggest]').forEach(function(inp,i){
+  var dl=document.createElement('datalist');
+  dl.id='sugg-'+i;
+  document.body.appendChild(dl);
+  inp.setAttribute('list',dl.id);
   var t;
-  function hide(){box.style.display='none';}
   inp.addEventListener('input',function(){
     clearTimeout(t);
     var q=inp.value.trim();
-    if(q.length<3){hide();return;}
+    if(q.length<3){dl.innerHTML='';return;}
     t=setTimeout(function(){
-      fetch('/api/suggest?f='+inp.dataset.suggest+'&q='+encodeURIComponent(q)).then(function(r){return r.json();}).then(function(list){
-        if(!list.length){hide();return;}
-        box.innerHTML='';
-        list.forEach(function(v){
-          var o=document.createElement('div');
-          o.textContent=v;
-          o.style.cssText='padding:10px 14px;cursor:pointer;font-size:14px;color:#0f172a;';
-          o.onmousedown=function(e){e.preventDefault();inp.value=v;hide();};
-          box.appendChild(o);
+      fetch('/api/suggest?f='+inp.dataset.suggest+'&q='+encodeURIComponent(q))
+        .then(function(r){return r.json();})
+        .then(function(list){
+          dl.innerHTML='';
+          list.forEach(function(v){var o=document.createElement('option');o.value=v;dl.appendChild(o);});
         });
-        var r=inp.getBoundingClientRect();
-        box.style.left=(r.left+window.scrollX)+'px';
-        box.style.top=(r.bottom+window.scrollY+4)+'px';
-        box.style.width=r.width+'px';
-        box.style.display='block';
-      });
     },200);
   });
-  inp.addEventListener('blur',hide);
 });
 </script>
     </body>
