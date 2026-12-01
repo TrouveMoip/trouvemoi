@@ -9,7 +9,7 @@ const rateLimit = require("express-rate-limit");
 const bcrypt = require("bcrypt");
 const helmet = require("helmet");
 
-// --- CONFIGURATION ---
+// --- CONFIGURATION --- 
 const app = express(); 
 const PORT = process.env.PORT || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
