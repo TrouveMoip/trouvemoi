@@ -129,7 +129,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
     </form>
     <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
   <a href="/recherche" style="color:#fde68a; font-size:13px; font-weight:700; text-decoration:underline;">⚙️ Recherche avancée (tri, note, distance)</a>
-  <a href="/recherche?sort=distance" style="color:#bfdbfe; font-size:13px; font-weight:700; text-decoration:underline;">📍 Pros près de moi</a>
+<a href="#" onclick="event.preventDefault(); if(!navigator.geolocation){alert('Localisation non disponible.');return;} navigator.geolocation.getCurrentPosition(function(p){location.href='/recherche?sort=distance&lat='+p.coords.latitude+'&lng='+p.coords.longitude;},function(){alert('Impossible de vous localiser. Autorisez la position dans votre navigateur.');});" style="color:#bfdbfe; font-size:13px; font-weight:700; text-decoration:underline;">📍 Pros près de moi</a>
 </div>
     <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#bfdbfe; font-size:13px; font-weight:600;">
       <span>🛡️ Profils vérifiés</span><span>⭐ Avis clients</span><span>📞 Contact direct</span>
@@ -170,8 +170,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
       const hasLat = req.query.lat !== "" && req.query.lat != null; const hasLng = req.query.lng !== "" && req.query.lng != null;
       const lat = hasLat ? Number(req.query.lat) : NaN; const lng = hasLng ? Number(req.query.lng) : NaN;
       const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
-      const isSearching = profession !== "" || city !== "" || category !== "" || neighborhood !== "";
-      
+      const isSearching = profession !== "" || city !== "" || category !== "" || neighborhood !== "" || (sort === "distance" && hasCoords);      
       const currentPage = Math.max(1, parseInt(req.query.page) || 1); const limit = 12; const offset = (currentPage - 1) * limit;
       let result = { rows: [] }; let totalPros = 0; let totalPages = 0; let prosSection = ""; let paginationHtml = ""; let agencesSearchHtml = "";
 
