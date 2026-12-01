@@ -597,10 +597,10 @@ function page(title, content, proConnected, meta = {}) {
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { 
          font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-          padding: 0; background: #f8fafc; color: #1e293b; line-height: 1.6; 
+          padding: 0; background: #f5f7fb; color: #1e293b; line-height: 1.65; -webkit-font-smoothing: antialiased;
           min-height: 100vh; display: flex; flex-direction: column; 
         }
-        header { background: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%); color: white; padding: 16px 20px; box-shadow: 0 4px 20px rgba(30,64,175,0.15); position: sticky; top: 0; z-index: 100; }
+         header { background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 55%, #2563eb 100%); color: white; padding: 14px 20px; box-shadow: 0 6px 24px rgba(11,31,77,0.25); position: sticky; top: 0; z-index: 100; border-bottom: 3px solid #f59e0b; }
         .header-content { max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
         nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
         nav a, nav button { color: white; text-decoration: none; padding: 8px 14px; border-radius: 20px; font-size: 14px; font-weight: 600; background: transparent; border: none; cursor: pointer; transition: background 0.2s; }
