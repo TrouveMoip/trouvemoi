@@ -1519,7 +1519,7 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === 'LIMIT_FILE_SIZE') {
-      return res.status(400).send(page("Erreur", "<h2>Une des photos est trop lourde (max 5 Mo).</h2><a href='/devenir-professionnel'>Réessayer</a>", null)); 
+    return res.status(400).send(page("Erreur", "<h2>Une des photos est trop lourde (max 10 Mo).</h2><p>Astuce : prenez la photo en qualité normale, ou envoyez-la d'abord par WhatsApp à vous-même pour la réduire, puis réessayez.</p><a href='javascript:history.back()'>Réessayer</a>", null));
     }
   }
   console.error("Erreur serveur :", err);
