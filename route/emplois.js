@@ -195,6 +195,7 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
             <div><label>Contrat *</label><select name="contract_type" required>${contractOptions}</select></div>
           </div>
           <label>Description *</label><textarea name="description" required rows="6">${escapeHtml(offer.description)}</textarea>
+          <label>Dossier à fournir</label><textarea name="required_documents" maxlength="1000" rows="3">${escapeHtml(offer.required_documents || "")}</textarea>
           <h3 style="margin-top:20px;">Contacts</h3>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
             <div><label>Téléphone</label><input name="contact_phone" value="${escapeHtml(offer.contact_phone || "")}"></div>
