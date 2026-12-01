@@ -947,9 +947,10 @@ const upstream = await fetch(fetchUrl, { redirect: "follow" });
   });
 
   router.post("/retraits/:id/approuver", requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-    await pool.query(`UPDATE withdrawal_requests SET status = 'processed' WHERE id = $1 AND status = 'pending'`, [Number(req.params.id)]);
-    res.redirect(303, "/admin/retraits");
-  });
+  const r = await pool.query(`UPDATE withdrawal_requests SET status = 'processed', processed_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING pro_id, amount`, [Number(req.params.id)]);
+  if (r.rowCount) await logAdminAction("withdrawal_approved", "pro", r.rows[0].pro_id, `[Par: ${req.adminSession.email}] Retrait de ${r.rows[0].amount} FCFA approuvé.`);
+  res.redirect(303, "/admin/retraits");
+});
 
   router.post("/retraits/:id/rejeter", requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
     const id = Number(req.params.id);
