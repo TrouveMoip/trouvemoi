@@ -1462,6 +1462,18 @@ app.use('/', agencesRoutes(pool, page, getConnectedPro, escapeHtml, safeCoord, c
 
 app.use('/admin', adminRoutes(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, null, verifySessionToken, readCookie, clearSessionCookie, createSessionToken, setSessionCookie, safeEqual, process.env.ADMIN_PASSWORD, verifyTotp, process.env.ADMIN_TOTP_SECRET, SESSION_COOKIE, SESSION_DURATION, logAdminAction, takeRateLimit, clearRateLimit, generateUniqueProCode, deleteFromCloudinary, sendSMS));
 
+// --- PAGE 404 ---
+app.use((req, res) => {
+  res.status(404).send(page("Page introuvable", `
+    <section class="card" style="max-width:560px; margin:40px auto; text-align:center; padding:48px 24px;">
+      <div style="font-size:56px;">🧭</div>
+      <h1 style="margin:12px 0 8px;">Page introuvable</h1>
+      <p style="color:#64748b; margin-bottom:22px;">Cette page n'existe pas ou a été déplacée.</p>
+      <a href="/" class="button">← Retour à l'accueil</a>
+      <a href="/recherche" class="button secondary">🔍 Rechercher un pro</a>
+    </section>
+  `, null));
+});
 // --- GESTION DES ERREURS ---
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {
