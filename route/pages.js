@@ -148,16 +148,30 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
   });
 
   router.get("/api/suggest", async (req, res) => {
-  const col = { profession: "profession", city: "city", neighborhood: "neighborhood" }[req.query.f];
+  const f = String(req.query.f || "");
+  const col = { profession: "profession", city: "city", neighborhood: "neighborhood" }[f];
   const q = String(req.query.q || "").trim().slice(0, 40);
   if (!col || q.length < 3) return res.json([]);
+  const norm = s => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const nq = norm(q);
+  let found = [];
   try {
     const r = await pool.query(
-      `SELECT DISTINCT INITCAP(TRIM(${col})) AS v FROM professional_applications WHERE status = 'approved' AND ${col} ILIKE $1 ORDER BY v LIMIT 8`,
+      `SELECT DISTINCT INITCAP(TRIM(${col})) AS v FROM professional_applications WHERE status = 'approved' AND ${col} ILIKE $1 LIMIT 20`,
       [q.replace(/[%_\\]/g, "") + "%"]
     );
-    res.json(r.rows.map(x => x.v));
-  } catch (e) { res.json([]); }
+    found = r.rows.map(x => x.v).filter(Boolean);
+  } catch (e) { console.error("Erreur suggestions:", e.message); }
+  let known = [];
+  if (f === "city") known = Object.keys(QUARTIERS_BENIN);
+  if (f === "neighborhood") known = Object.values(QUARTIERS_BENIN).flat();
+  const seen = new Set();
+  const out = [];
+  for (const v of [...found, ...known.filter(k => norm(k).startsWith(nq))]) {
+    const key = norm(v);
+    if (!seen.has(key)) { seen.add(key); out.push(v); }
+  }
+  res.json(out.sort((a, b) => a.localeCompare(b, "fr")).slice(0, 10));
 });
   // 2. PAGE DE RECHERCHE
   router.get("/recherche", async (req, res) => {
