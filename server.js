@@ -501,10 +501,11 @@ async function cleanupExpiredDossiers() {
     // 3. On passe en "expired" les abonnements déjà échus
     const expiredResult = await pool.query(`
       UPDATE professional_applications 
-      SET subscription_status = 'expired' 
-      WHERE subscription_status = 'active' 
-        AND subscription_expires_at IS NOT NULL 
-        AND subscription_expires_at < NOW()
+SET subscription_status = 'expired' 
+WHERE subscription_status = 'active' 
+  AND status <> 'suspended'
+  AND subscription_expires_at IS NOT NULL 
+  AND subscription_expires_at < NOW()
     `);
 
     // 4. On envoie un SMS aux pros qui viennent d'expirer
