@@ -247,7 +247,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         
         let agenceQuery = `SELECT a.id, a.name, a.address, p.company_name AS parent_name FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.status = 'approved'`;
         let agenceValues = [];
-        if (profession) { agenceValues.push(`%${profession}%`); agenceQuery += ` AND (a.name ILIKE $${agenceValues.length} OR p.profession ILIKE $${agenceValues.length})`; }
+        if (profession) agenceQuery += addTextFilter(profession, ["a.name", "p.profession", "p.company_name"], agenceValues);
         if (city) { agenceValues.push(`%${city}%`); agenceQuery += ` AND a.address ILIKE $${agenceValues.length}`; }
         agenceQuery += ` LIMIT 3`;
         const agencesSearch = await pool.query(agenceQuery, agenceValues);
