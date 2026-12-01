@@ -5,6 +5,42 @@ const bcrypt = require('bcrypt');
 module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, escapeHtml, renderStars, renderKycBadge, getDisplayName, APP_URL, cleanBeninPhone, takeRateLimit, verifyKkiapayTransaction, settlePayment, PAYMENT_AMOUNT, verifyOTP, QUARTIERS_BENIN, verifyRecaptcha) {
   const opt = (url, w) => String(url || "").replace("/upload/", `/upload/f_auto,q_auto,w_${w}/`);
   const waInfoText = (pro, place) => encodeURIComponent(`Bonjour, je vous ai trouvé sur *TrouveMoi*, je souhaite avoir des informations sur vos services de "${pro.profession || ""}" à ${place || ""}.`);
+ const fold = s => String(s || "").toLowerCase().replace(/œ/g, "oe").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const foldSql = col => `translate(lower(COALESCE(${col}, '')), 'àâäáãéèêëíìîïóòôöõúùûüýÿçñ', 'aaaaaeeeeiiiiooooouuuuyycn')`;
+const SYNONYMS = {
+  macon: ["macon", "batiment", "construction"], plombier: ["plomb", "sanitaire"], electricien: ["electric"],
+  coiffeur: ["coiff", "salon"], coiffeuse: ["coiff", "salon"], mecanicien: ["mecani", "garage", "auto"], garage: ["mecani", "garage"],
+  couturier: ["coutur", "tailleur", "stylis"], couturiere: ["coutur", "tailleur", "stylis"], tailleur: ["coutur", "tailleur"],
+  menuisier: ["menuis", "bois", "ebenist"], peintre: ["peintur", "peintre"], soudeur: ["soud", "ferronn", "metall"],
+  clim: ["clim", "froid", "frigor"], frigoriste: ["froid", "frigor", "clim"], informaticien: ["informatique", "ordinateur"],
+  photographe: ["photo"], traiteur: ["traiteur", "cuisin", "restaur"], livreur: ["livr", "coursier"],
+  taxi: ["taxi", "zemidjan", "chauffeur", "moto"], zem: ["zemidjan", "moto", "taxi"], zemidjan: ["zemidjan", "moto", "taxi"],
+  boutique: ["boutique", "commerce", "vente"], commerce: ["commerce", "boutique", "vente"], restaurant: ["restaur", "cuisin", "traiteur"],
+  medecin: ["medecin", "docteur", "clinique", "sante"], docteur: ["medecin", "docteur", "clinique"], avocat: ["avocat", "juridique", "droit"],
+  jardinier: ["jardin", "paysag"], nettoyage: ["nettoy", "menage"], menage: ["menage", "nettoy"]
+};
+const searchAlternatives = word => {
+  const w = fold(word);
+  const set = new Set([w]);
+  if (w.length >= 6) set.add(w.slice(0, w.length - 2));
+  for (const s of (SYNONYMS[w] || [])) set.add(s);
+  return [...set];
+};
+const addTextFilter = (text, columns, values) => {
+  let sql = "";
+  const words = fold(text).split(/[\s,;'’-]+/).filter(w => w.length >= 2).slice(0, 5);
+  for (const w of words) {
+    const ors = [];
+    for (const alt of searchAlternatives(w)) {
+      values.push(`%${alt.replace(/[%_\\]/g, "")}%`);
+      const i = values.length;
+      ors.push(...columns.map(c => `${foldSql(c)} LIKE $${i}`));
+      ors.push(`p.profession IN (SELECT name FROM professions WHERE ${foldSql("category")} LIKE $${i})`);
+    }
+    sql += ` AND (${ors.join(" OR ")})`;
+  }
+  return sql;
+};
   const router = express.Router();
 
   // ✅ FONCTION POUR SAVOIR SI LE PRO EST OUVERT
