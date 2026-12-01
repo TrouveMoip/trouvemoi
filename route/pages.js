@@ -123,9 +123,9 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
     <h1 style="font-size: 40px; color: white; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #fbbf24;">qu'il vous faut.</span></h1>
     <p style="color: #dbeafe; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
     <form action="/recherche" method="GET" style="display:flex; flex-wrap:wrap; gap:10px; background:white; padding:10px; border-radius:18px; max-width:520px;">
-      <input name="profession" placeholder="Métier (ex : plombier)" aria-label="Métier recherché" style="flex:1 1 160px; margin:0; border:none; background:#f1f5f9;">
-      <input name="city" placeholder="Ville" aria-label="Ville" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
-      <input name="neighborhood" placeholder="Quartier" aria-label="Quartier" style="flex:1 1 110px; margin:0; border:none; background:#f1f5f9;">
+      <input name="profession" data-suggest="profession" autocomplete="off" value="${escapeHtml(profession)}" placeholder="Métiers ou nom..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
+<input name="city" data-suggest="city" autocomplete="off" value="${escapeHtml(city)}" placeholder="Villes..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
+<input name="neighborhood" data-suggest="neighborhood" autocomplete="off" value="${escapeHtml(neighborhood)}" placeholder="Quartier..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
       <button type="submit" style="background:#f59e0b; color:#1e1b0b; margin:0; padding:14px 24px;">🔍 Rechercher</button>
     </form>
     <div style="display:flex; flex-wrap:wrap; gap:10px; margin-top:12px;">
@@ -223,9 +223,9 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
         <h1 style="text-align: center;">Rechercher un professionnel</h1>
         <section class="card" style="max-width: 900px; margin: 0 auto 30px auto; background: #f8fafc;">
           <form action="/recherche" method="GET" style="display: flex; flex-wrap: wrap; gap: 12px;">
-            <input name="profession" value="${escapeHtml(profession)}" placeholder="Métiers ou nom..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
-            <input name="city" value="${escapeHtml(city)}" placeholder="Villes..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
-            <input name="neighborhood" value="${escapeHtml(neighborhood)}" placeholder="Quartier..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
+            <input name="profession" data-suggest="profession" autocomplete="off" value="${escapeHtml(profession)}" placeholder="Métiers ou nom..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
+            <input name="city" data-suggest="city" autocomplete="off" value="${escapeHtml(city)}" placeholder="Villes..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
+            <input name="neighborhood" data-suggest="neighborhood" autocomplete="off" value="${escapeHtml(neighborhood)}" placeholder="Quartier..." style="flex: 1 1 200px; margin: 0; padding: 16px; border-radius: 12px;">
             <select name="sort" id="sort-select" style="flex: 0 0 150px; margin: 0; padding: 16px; border-radius: 12px;">
               <option value="pertinence" ${sort === 'pertinence' ? 'selected' : ''}>Plus récents</option>
               <option value="rating" ${sort === 'rating' ? 'selected' : ''}>Mieux notés</option>
