@@ -743,7 +743,7 @@ function page(title, content, proConnected, meta = {}) {
             <a href="/partenariats">Partenariats</a>
             <a href="/conditions">Conditions</a>
             <a href="/mentions-legales">Mentions légales</a>
-            <a href="/confidentialite">Confidentialite</a>
+            <a href="/confidentialité">Confidentialité</a>
           </div>
           <div class="footer-col">
             <h4>Soutenir TrouveMoi</h4>
