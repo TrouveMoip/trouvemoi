@@ -647,6 +647,13 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       } else {
         await pool.query(`UPDATE professional_applications SET status = $1, rejection_reason = $2, processed_by = $3, assigned_to = NULL WHERE id = $4`, [status, reason, adminId, id]);
         if (status === "rejected") await pool.query(`UPDATE job_offers SET status = 'closed' WHERE pro_id = $1`, [id]);
+        if (status === "suspended") await pool.query(`UPDATE professional_applications SET suspended_at = COALESCE(suspended_at, NOW()) WHERE id = $1`, [id]);
+if (status === "rejected") {
+  const rp = await pool.query(`SELECT full_name, phone FROM professional_applications WHERE id = $1`, [id]);
+  if (rp.rows[0]?.phone) {
+    try { await sendSMS(rp.rows[0].phone, `Bonjour ${rp.rows[0].full_name}, votre dossier TrouveMoi n'a pas été validé. Motif : ${String(reason || "non précisé").slice(0, 200)}. Corrigez-le sur trouvemoi.bj/suivi avec votre code de suivi.`); } catch (e) { console.error("Erreur SMS rejet:", e); }
+  }
+}
       }
       await logAdminAction(`status_${status}`, "pro", id, `[Par: ${adminEmail}] ${reason || ''}`);
       res.redirect(303, "/admin/candidatures");
