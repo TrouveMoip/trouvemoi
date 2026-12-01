@@ -141,7 +141,10 @@ router.post("/logout", async (req, res) => {
         <div><h2 style="color:white; margin:0;">Bonjour ${escapeHtml(proConnected.pro.company_name || proConnected.pro.full_name)} 👋</h2></div>
         <div style="background:rgba(255,255,255,0.15); padding:12px 24px; border-radius:12px; text-align:center;">
           <div style="font-size:11px; text-transform:uppercase; letter-spacing:1px;">Votre code pro</div>
-          <div style="font-size:28px; font-weight:800; font-family:monospace; letter-spacing:2px;">${escapeHtml(proConnected.code)}</div>
+        <div style="display:flex; align-items:center; justify-content:center; gap:10px;">
+  <span id="pro-code-text" data-code="${escapeHtml(proConnected.code)}" style="font-size:28px; font-weight:800; font-family:monospace; letter-spacing:2px;">••••••••••</span>
+  <button type="button" aria-label="Afficher ou masquer le code" onclick="var s=document.getElementById('pro-code-text'); var h=s.dataset.shown!=='1'; s.textContent=h?s.dataset.code:'••••••••••'; s.dataset.shown=h?'1':'0'; this.textContent=h?'🙈':'👁️';" style="margin:0; padding:6px 10px; background:rgba(255,255,255,0.2);">👁️</button>
+</div>
         </div>
       </div>
       
