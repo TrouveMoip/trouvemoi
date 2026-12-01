@@ -421,6 +421,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
   router.get("/candidatures", requireAdmin, async (req, res) => {
     const csrf = getCsrf(req);
     const showArchived = req.query.archives === "1";
+    await pool.query(`UPDATE professional_applications SET assigned_to = NULL, assigned_at = NULL WHERE assigned_to IS NOT NULL AND status IN ('pending','under_review') AND (assigned_at IS NULL OR assigned_at < NOW() - INTERVAL '2 hours')`);
 
     let whereClause = showArchived 
       ? `WHERE p.status IN ('rejected', 'suspended')` 
