@@ -588,7 +588,7 @@ function page(title, content, proConnected, meta = {}) {
     });
   })();
 </script>
-      <meta name="theme-color" content="#1e40af">
+      <meta name="theme-color" content="#0b1f4d">
       <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -606,15 +606,17 @@ function page(title, content, proConnected, meta = {}) {
         nav a, nav button { color: white; text-decoration: none; padding: 8px 14px; border-radius: 20px; font-size: 14px; font-weight: 600; background: transparent; border: none; cursor: pointer; transition: background 0.2s; }
         nav a:hover, nav button:hover { background: rgba(255,255,255,0.2); }
         main { max-width: 1200px; width: 100%; margin: 0 auto; padding: 24px 20px; flex: 1; }
-        .card { background: white; padding: 28px; margin-bottom: 24px; border-radius: 20px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01); border: 1px solid #f1f5f9; transition: transform 0.3s ease, box-shadow 0.3s ease; }
-        .card:hover { transform: translateY(-4px); box-shadow: 0 20px 30px -5px rgba(0, 0, 0, 0.1); }
+        .card { background: white; padding: 28px; margin-bottom: 24px; border-radius: 20px; box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -8px rgba(15,23,42,0.08); border: 1px solid #eef2f7; transition: box-shadow 0.3s ease; }
+        .card:hover { box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 16px 36px -10px rgba(15,23,42,0.14); }
         h1 { font-size: 32px; margin-bottom: 20px; color: #0f172a; font-weight: 800; letter-spacing: -0.8px; line-height: 1.2; }
         h2 { font-size: 24px; margin-bottom: 16px; color: #1e40af; font-weight: 700; letter-spacing: -0.4px; line-height: 1.3; }
         input, textarea, select, button { font-family: inherit; }
         input, textarea, select { width: 100%; padding: 16px 20px; margin-bottom: 16px; border: 1px solid #e2e8f0; border-radius: 14px; font-size: 15px; background: #f8fafc; color: #1e293b; transition: all 0.2s; }
         input:focus, textarea:focus, select:focus { outline: none; border-color: #3b82f6; background: white; box-shadow: 0 0 0 4px rgba(59,130,246,0.1); }
         button, .button { display: inline-flex; align-items: center; justify-content: center; border: none; background: #2563eb; color: white; padding: 14px 28px; border-radius: 14px; cursor: pointer; text-decoration: none; text-align: center; font-size: 15px; font-weight: 600; transition: all 0.2s; margin-right: 8px; margin-bottom: 8px; }
-        button:hover, .button:hover { background: #1d4ed8; transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(37, 99, 235, 0.3); }
+        button:hover, .button:hover { background: #1d4ed8; transform: translateY(-1px); box-shadow: 0 8px 18px -4px rgba(37, 99, 235, 0.35); }
+        button:active, .button:active { transform: translateY(0); }
+        a:focus-visible, button:focus-visible { outline: 3px solid #f59e0b; outline-offset: 2px; }
         .danger { background: #ef4444; } .danger:hover { background: #dc2626; box-shadow: 0 10px 15px -3px rgba(239, 68, 68, 0.3); }
         .secondary { background: white; color: #4b5563; border: 1px solid #d1d5db; } .secondary:hover { background: #f3f4f6; color: #111827; }
         .warning { background: #f59e0b; } .warning:hover { background: #d97706; box-shadow: 0 10px 15px -3px rgba(245, 158, 11, 0.3); }
@@ -622,7 +624,7 @@ function page(title, content, proConnected, meta = {}) {
         .whatsapp { background: #25d366; } .whatsapp:hover { background: #1da851; box-shadow: 0 10px 15px -3px rgba(37, 211, 102, 0.3); }
         .pros-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 24px; }
         .pro-card { background: white; border-radius: 20px; padding: 24px; border: 1px solid #f1f5f9; box-shadow: 0 4px 15px rgba(0,0,0,0.03); display: flex; flex-direction: column; transition: all 0.3s ease; position: relative; overflow: hidden; }
-        .pro-card:hover { transform: translateY(-5px); box-shadow: 0 15px 30px rgba(0,0,0,0.08); }
+        .pro-card:hover { transform: translateY(-4px); box-shadow: 0 18px 36px -10px rgba(30,64,175,0.22); border-color: #bfdbfe; }
         .pro-name { font-size: 18px; font-weight: 800; color: #0f172a; margin-bottom: 4px; }
         .pro-meta { font-size: 13px; color: #64748b; font-weight: 500; }
         .pro-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
