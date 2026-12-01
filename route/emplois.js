@@ -298,6 +298,7 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
 
             <h2 style="font-size: 20px; color: #1f2937; margin-bottom: 12px;">Description du poste</h2>
             <p style="font-size: 15px; line-height: 1.8; color: #374151; white-space: pre-line;">${escapeHtml(job.description)}</p>
+            ${job.required_documents ? `<h2 style="font-size: 20px; color: #1f2937; margin: 24px 0 12px;">📎 Dossier à fournir</h2><p style="font-size: 15px; line-height: 1.8; color: #374151; white-space: pre-line;">${escapeHtml(job.required_documents)}</p>` : ""}
           </div>
 
           <div class="card" style="text-align: center;">
