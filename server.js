@@ -1748,6 +1748,10 @@ await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_log
     // 3. Ajout des colonnes pour le verrouillage des dossiers (Candidatures)
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_to INTEGER REFERENCES admin_users(id)`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS processed_by INTEGER REFERENCES admin_users(id)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS used_transactions (transaction_id VARCHAR(255) PRIMARY KEY, purpose VARCHAR(30) NOT NULL, ref_id INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`);
+await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT payment_ref, 'registration' FROM professional_applications WHERE payment_ref IS NOT NULL ON CONFLICT DO NOTHING`);
+await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'subscription' FROM subscription_payments ON CONFLICT DO NOTHING`);
+await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'donation' FROM global_donations WHERE transaction_id IS NOT NULL ON CONFLICT DO NOTHING`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMPTZ`);
 await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ`);
 await pool.query(`ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS required_documents TEXT`);
