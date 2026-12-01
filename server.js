@@ -589,11 +589,14 @@ function page(title, content, proConnected, meta = {}) {
   })();
 </script>
       <meta name="theme-color" content="#1e40af">
+      <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
       ${canonicalUrl ? `<link rel="canonical" href="${escapeHtml(canonicalUrl)}">` : ""}
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body { 
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; 
+         font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
           padding: 0; background: #f8fafc; color: #1e293b; line-height: 1.6; 
           min-height: 100vh; display: flex; flex-direction: column; 
         }
@@ -605,8 +608,9 @@ function page(title, content, proConnected, meta = {}) {
         main { max-width: 1200px; width: 100%; margin: 0 auto; padding: 24px 20px; flex: 1; }
         .card { background: white; padding: 28px; margin-bottom: 24px; border-radius: 20px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01); border: 1px solid #f1f5f9; transition: transform 0.3s ease, box-shadow 0.3s ease; }
         .card:hover { transform: translateY(-4px); box-shadow: 0 20px 30px -5px rgba(0, 0, 0, 0.1); }
-        h1 { font-size: 32px; margin-bottom: 20px; color: #0f172a; font-weight: 800; letter-spacing: -0.5px; }
-        h2 { font-size: 24px; margin-bottom: 16px; color: #1e40af; font-weight: 700; }
+        h1 { font-size: 32px; margin-bottom: 20px; color: #0f172a; font-weight: 800; letter-spacing: -0.8px; line-height: 1.2; }
+        h2 { font-size: 24px; margin-bottom: 16px; color: #1e40af; font-weight: 700; letter-spacing: -0.4px; line-height: 1.3; }
+        input, textarea, select, button { font-family: inherit; }
         input, textarea, select { width: 100%; padding: 16px 20px; margin-bottom: 16px; border: 1px solid #e2e8f0; border-radius: 14px; font-size: 15px; background: #f8fafc; color: #1e293b; transition: all 0.2s; }
         input:focus, textarea:focus, select:focus { outline: none; border-color: #3b82f6; background: white; box-shadow: 0 0 0 4px rgba(59,130,246,0.1); }
         button, .button { display: inline-flex; align-items: center; justify-content: center; border: none; background: #2563eb; color: white; padding: 14px 28px; border-radius: 14px; cursor: pointer; text-decoration: none; text-align: center; font-size: 15px; font-weight: 600; transition: all 0.2s; margin-right: 8px; margin-bottom: 8px; }
@@ -848,7 +852,8 @@ app.use(helmet({
       scriptSrcAttr: ["'unsafe-inline'"],
       connectSrc: ["'self'", "https://*.googleapis.com", "https://*.kkiapay.me", "https://*.esmsafrica.io", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://*.analytics.google.com"],
       imgSrc: ["'self'", "data:", "https://res.cloudinary.com", "https://www.googletagmanager.com", "https://api.qrserver.com"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com"],
       frameSrc: ["'self'", "https://*.kkiapay.me", "https://www.google.com"],
       objectSrc: ["'none'"],
       upgradeInsecureRequests: IS_PRODUCTION ? [] : null,
