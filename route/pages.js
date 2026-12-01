@@ -56,7 +56,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
 
       const query = `
         SELECT 
-          p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.whatsapp_number, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified,
+          p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.whatsapp_number, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified, p.photo_activite_url,
           COALESCE(rev.reviews_count, 0) AS reviews_count,
           COALESCE(rev.avg_rating, 0) AS avg_rating,
           COALESCE(agc.agencies_count, 0) AS agencies_count,
@@ -103,13 +103,14 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
             <div class="favorite-btn ${person.is_favorite ? 'active' : ''}" onclick="toggleFav(event, ${person.id})" style="position:absolute; top:12px; right:12px; cursor:pointer;">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="${person.is_favorite ? '#ef4444' : 'none'}" stroke="${person.is_favorite ? '#ef4444' : '#6b7280'}" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
             </div>
+            <div style="margin-bottom:12px;">${person.photo_activite_url ? `<img src="${escapeHtml(opt(person.photo_activite_url, 160))}" alt="" loading="lazy" style="width:64px; height:64px; border-radius:50%; object-fit:cover; border:3px solid ${borderColor};">` : `<div style="width:64px; height:64px; border-radius:50%; background:${borderColor}; color:white; display:flex; align-items:center; justify-content:center; font-size:26px; font-weight:800;">${escapeHtml(String(displayName).charAt(0).toUpperCase())}</div>`}</div>
             <div class="pro-name" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
               <span>${escapeHtml(displayName)} ${renderKycBadge(person)}</span>
               ${person.agencies_count > 0 ? `<a href="/pro/${person.id}/agences" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; padding:4px 10px; border-radius:20px; font-size:11px; font-weight:700; border:1px solid #bbf7d0; text-decoration:none; cursor:pointer;" onmouseover="this.style.background='#bbf7d0'" onmouseout="this.style.background='#dcfce7'"><span style="width:6px; height:6px; background:#22c55e; border-radius:50%; margin-right:6px;"></span>Agences disponibles</a>` : ""}
             </div>
             <div class="pro-meta" style="color: ${borderColor}; font-weight: 700; font-size: 11px;">${escapeHtml(person.profession)}</div>
             <div class="pro-meta">📍 ${escapeHtml(person.city)}</div>
-            <div style="margin: 8px 0;">${reviewsCount > 0 ? renderStars(avgRating) : "Pas d'avis"}</div>
+            <div style="margin: 8px 0;">${reviewsCount > 0 ? renderStars(avgRating) + ` <span style="font-size:12px; color:#64748b;">(${reviewsCount})</span>` : `<span style="font-size:12px; color:#94a3b8;">Pas encore d'avis</span>`}</div>
             <div class="pro-actions">${actionButtons}<a href="/pro/${person.id}" class="button pro-profile-link">Voir le profil →</a></div>
           </article>`;
       }).join("");
