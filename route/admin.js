@@ -604,15 +604,16 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
   });
 
   router.post("/candidatures/:id/assign", requireAdmin, verifyCsrf, async (req, res) => {
-    const id = Number(req.params.id);
-    try {
-      await pool.query(
-        `UPDATE professional_applications SET assigned_to = $1 WHERE id = $2 AND (assigned_to IS NULL OR assigned_to = $1)`,
-        [req.adminSession.adminId, id]
-      );
-      res.redirect(303, "/admin/candidatures");
-    } catch (e) { res.redirect(303, "/admin/candidatures"); }
-  });
+  const id = Number(req.params.id);
+  try {
+    const r = await pool.query(
+      `UPDATE professional_applications SET assigned_to = $1, assigned_at = NOW() WHERE id = $2 AND (assigned_to IS NULL OR assigned_to = $1)`,
+      [req.adminSession.adminId, id]
+    );
+    if (r.rowCount) await logAdminAction("dossier_pris_en_charge", "pro", id, `[Par: ${req.adminSession.email}]`);
+    res.redirect(303, "/admin/candidatures");
+  } catch (e) { res.redirect(303, "/admin/candidatures"); }
+});
 
   router.post("/candidatures/:id/status", requireAdmin, verifyCsrf, async (req, res) => {
     const id = Number(req.params.id); 
