@@ -435,8 +435,8 @@ function verifyTotp(secret, token) {
   } catch (e) { return false; }
 }
 
-async function verifyKkiapayTransaction(transactionId) { 
-  try { 
+async function verifyKkiapayTransaction(transactionId, minAmount = PAYMENT_AMOUNT) {
+try { 
     const res = await fetch(`https://api.kkiapay.me/api/v1/transactions/status`, { 
       method: "POST", 
       headers: { "Content-Type": "application/json", "x-api-key": process.env.KKIAPAY_PUBLIC_KEY, "x-private-key": process.env.KKIAPAY_PRIVATE_KEY }, 
@@ -444,7 +444,7 @@ async function verifyKkiapayTransaction(transactionId) {
     }); 
     if (!res.ok) return { success: false }; 
     const data = await res.json(); 
-    return { success: data.status === "SUCCESS" && Number(data.amount) >= PAYMENT_AMOUNT, amount: Number(data.amount || 0), reference: data.reference }; 
+    return { success: data.status === "SUCCESS" && Number(data.amount) >= minAmount, amount: Number(data.amount || 0), reference: data.reference }; 
   } catch (e) { return { success: false }; } 
 }
 
