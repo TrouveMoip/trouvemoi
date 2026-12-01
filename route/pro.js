@@ -813,25 +813,26 @@ if (smsResult?.error) {
     if (!proConnected) return res.redirect(303, "/mon-espace-pro");
 
     const amount = Number(req.body.amount);
-    const phoneNumber = cleanBeninPhone(req.body.phone_number);
+const phoneNumber = cleanBeninPhone(req.body.phone_number);
 
-    if (!phoneNumber || isNaN(amount) || amount < 1000) {
-      return res.status(400).send(page("Erreur", "<h2>Montant ou numéro invalide (minimum 1000 FCFA).</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
-    }
+if (!phoneNumber || !Number.isInteger(amount) || amount < 1000) {
+  return res.status(400).send(page("Erreur", "<h2>Montant ou numéro invalide (minimum 1000 FCFA).</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
+}
 
-    if (amount > Number(proConnected.pro.referral_balance)) {
-      return res.status(400).send(page("Erreur", "<h2>Solde insuffisant. Vous ne pouvez pas retirer plus que ce que vous avez.</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
-    }
-
-    try {
-      await pool.query(`UPDATE professional_applications SET referral_balance = referral_balance - $1 WHERE id = $2`, [amount, proConnected.pro.id]);
-      await pool.query(`INSERT INTO withdrawal_requests (pro_id, amount, phone_number, status) VALUES ($1, $2, $3, 'pending')`, [proConnected.pro.id, amount, phoneNumber]);
-      
-      res.redirect(303, "/mon-espace-pro");
-    } catch (e) {
-      console.error("Erreur retrait:", e);
-      res.status(500).send(page("Erreur", "<h2>Erreur lors de la demande de retrait.</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
-    }
+try {
+  const done = await pool.query(
+    `WITH debit AS (UPDATE professional_applications SET referral_balance = referral_balance - $1::int WHERE id = $2 AND referral_balance >= $1::int RETURNING id)
+     INSERT INTO withdrawal_requests (pro_id, amount, phone_number, status) SELECT id, $1::int, $3::text, 'pending' FROM debit`,
+    [amount, proConnected.pro.id, phoneNumber]
+  );
+  if (!done.rowCount) {
+    return res.status(400).send(page("Erreur", "<h2>Solde insuffisant. Vous ne pouvez pas retirer plus que ce que vous avez.</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
+  }
+  res.redirect(303, "/mon-espace-pro");
+} catch (e) {
+  console.error("Erreur retrait:", e);
+  res.status(500).send(page("Erreur", "<h2>Erreur lors de la demande de retrait.</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
+}
   });
 
   // ==========================================
