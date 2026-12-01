@@ -225,7 +225,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
             <input type="hidden" name="lat" id="lat-input" value="${hasCoords ? lat : ""}"><input type="hidden" name="lng" id="lng-input" value="${hasCoords ? lng : ""}">
           </form>
         </section>
-        ${isSearching ? `<h2 style="text-align: center;">Résultats (${totalPros})</h2>${agencesSearchHtml}${prosSection}${paginationHtml}` : `<p style="text-align:center;">Entrez un métier ou une ville pour commencer.</p>`}
+        ${totalPros === 0 && !agencesSearchHtml ? `<div class="card" style="text-align:center; padding:48px 24px;"><div style="font-size:44px;">🔎</div><h3 style="margin:12px 0 6px;">Aucun professionnel trouvé</h3><p style="color:#64748b; margin-bottom:18px;">Essayez un autre métier, une autre ville, ou retirez un filtre.</p><a href="/recherche" class="button">Réinitialiser la recherche</a></div>` : prosSection}
         <script>
           function useMyPosition() {
             if (!navigator.geolocation) { alert("Non disponible."); return; }
