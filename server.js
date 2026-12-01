@@ -647,7 +647,7 @@ function page(title, content, proConnected, meta = {}) {
         .alert-danger { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
         @keyframes pulse-alert { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 50% { transform: scale(1.02); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
         .alert-animated { animation: pulse-alert 2s infinite; background-color: #fef2f2 !important; border: 2px solid #ef4444 !important; color: #991b1b !important; font-weight: 700; }
-        footer { background: #0f172a; color: #94a3b8; padding: 60px 20px 20px; margin-top: 80px; }
+        footer { background: linear-gradient(180deg, #0b1220 0%, #0f172a 100%); color: #94a3b8; padding: 64px 20px 24px; margin-top: 80px; border-top: 3px solid #f59e0b; }
         .footer-content { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 32px; }
         .footer-col h4 { color: white; margin-bottom: 16px; font-size: 15px; text-transform: uppercase; font-weight: 800; }
         .footer-col a { display: block; color: #94a3b8; text-decoration: none; padding: 6px 0; font-size: 14px; transition: color 0.2s; }
