@@ -229,9 +229,9 @@ const addTextFilter = (text, columns, values) => {
       if (isSearching) {
         let whereClause = ` WHERE p.status = 'approved' AND (p.subscription_status IS NULL OR p.subscription_status = 'active') AND (p.subscription_expires_at IS NULL OR p.subscription_expires_at > NOW())`;
         const values = [];
-        if (profession) { values.push(`%${profession}%`); whereClause += ` AND (p.profession ILIKE $${values.length} OR p.company_name ILIKE $${values.length} OR p.full_name ILIKE $${values.length} OR p.profession IN (SELECT name FROM professions WHERE category ILIKE $${values.length}))`; }
-        if (city) { values.push(`%${city}%`); whereClause += ` AND p.city ILIKE $${values.length}`; }
-        if (neighborhood) { values.push(`%${neighborhood}%`); whereClause += ` AND p.neighborhood ILIKE $${values.length}`; }
+        if (profession) whereClause += addTextFilter(profession, ["p.profession", "p.company_name", "p.full_name", "p.profession_category", "p.service_description"], values);
+        if (city) { values.push(`%${fold(city)}%`); whereClause += ` AND ${foldSql("p.city")} LIKE $${values.length}`; }
+if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND ${foldSql("p.neighborhood")} LIKE $${values.length}`; }
         if (category) { values.push(category); whereClause += ` AND (p.profession_category = $${values.length} OR p.profession IN (SELECT name FROM professions WHERE category = $${values.length}))`; }
 
         const countResult = await pool.query(`SELECT COUNT(*) FROM professional_applications p ${whereClause}`, values);
