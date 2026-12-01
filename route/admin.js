@@ -1161,9 +1161,11 @@ router.get("/signalisations", requireAdmin, async (req, res) => {
   });
 
   router.post("/emplois/:id/statut", requireAdmin, verifyCsrf, async (req, res) => {
-    await pool.query(`UPDATE job_offers SET status = $1 WHERE id = $2`, [req.body.status, Number(req.params.id)]);
-    res.redirect(303, "/admin/emplois");
-  });
+  const id = Number(req.params.id);
+  await pool.query(`UPDATE job_offers SET status = $1 WHERE id = $2`, [req.body.status, id]);
+  await logAdminAction(`job_${String(req.body.status).slice(0, 20)}`, "job", id, `[Par: ${req.adminSession.email}]`);
+  res.redirect(303, "/admin/emplois");
+});
 
   // ==========================================
   // GESTION DES ABONNEMENTS
