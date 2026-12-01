@@ -57,7 +57,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
 
       const query = `
         SELECT 
-          p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.whatsapp_number, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified, p.photo_activite_url,
+          p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.whatsapp_number, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified, p.photo_activite_url, p.neighborhood,
           COALESCE(rev.reviews_count, 0) AS reviews_count,
           COALESCE(rev.avg_rating, 0) AS avg_rating,
           COALESCE(agc.agencies_count, 0) AS agencies_count,
@@ -97,7 +97,7 @@ module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, esc
         if (rawWa.startsWith("229")) rawWa = rawWa.substring(3);
         const waNumber = /^\d{8,10}$/.test(rawWa) ? "229" + rawWa : null;
 
-        let actionButtons = person.phone_public && cleanPhone ? `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#e0e7ff; color:#1e3a8a;">📞 Appeler</a>${waNumber ? `<a href="https://wa.me/${waNumber}" target="_blank" class="button whatsapp">💬 WhatsApp</a>` : ""}` : `<a href="/contact?pro=${person.id}" class="button" style="background:#e0e7ff; color:#1e3a8a; grid-column: span 2;">📩 Contacter</a>`;
+        let actionButtons = person.phone_public && cleanPhone ? `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#e0e7ff; color:#1e3a8a;">📞 Appeler</a>${waNumber ? `<a href="https://wa.me/${waNumber}?text=${waInfoText(person, person.city + (person.neighborhood ? "/" + person.neighborhood : ""))}" target="_blank" class="button whatsapp">💬 WhatsApp</a>` : ""}` : `<a href="/contact?pro=${person.id}" class="button" style="background:#e0e7ff; color:#1e3a8a; grid-column: span 2;">📩 Contacter</a>`;
 
         return `
           <article class="pro-card" style="border-left: 4px solid ${borderColor}; position:relative;">
