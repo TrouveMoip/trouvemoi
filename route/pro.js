@@ -925,8 +925,7 @@ try {
       const agencesPayantes = Number(agenciesRes.rows[0].count) + 1;
       const montantAttendu = agencesPayantes * 600;
 
-      const verification = await verifyKkiapayTransaction(transactionId);
-      
+const verification = await verifyKkiapayTransaction(transactionId, 600);      
       if (verification.success) {
         if (verification.amount < montantAttendu) {
           await client.query("ROLLBACK");
