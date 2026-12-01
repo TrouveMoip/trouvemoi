@@ -605,6 +605,10 @@ function page(title, content, proConnected, meta = {}) {
         nav { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
         nav a, nav button { color: white; text-decoration: none; padding: 8px 14px; border-radius: 20px; font-size: 14px; font-weight: 600; background: transparent; border: none; cursor: pointer; transition: background 0.2s; }
         nav a:hover, nav button:hover { background: rgba(255,255,255,0.2); }
+        .logo { color: white; text-decoration: none; font-size: 26px; font-weight: 800; letter-spacing: -1px; }
+        .logo span { color: #fbbf24; }
+        nav a.nav-cta { background: #f59e0b; color: #1e1b0b; font-weight: 700; padding: 8px 18px; box-shadow: 0 4px 12px rgba(245,158,11,0.35); }
+        nav a.nav-cta:hover { background: #fbbf24; }
         main { max-width: 1200px; width: 100%; margin: 0 auto; padding: 24px 20px; flex: 1; }
         .card { background: white; padding: 28px; margin-bottom: 24px; border-radius: 20px; box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 8px 24px -8px rgba(15,23,42,0.08); border: 1px solid #eef2f7; transition: box-shadow 0.3s ease; }
         .card:hover { box-shadow: 0 1px 2px rgba(15,23,42,0.04), 0 16px 36px -10px rgba(15,23,42,0.14); }
