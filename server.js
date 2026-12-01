@@ -736,7 +736,7 @@ function page(title, content, proConnected, meta = {}) {
           </div>
           <div class="footer-col">
             <h4>Informations</h4>
-            <a href="/a-propos">A propos</a>
+            <a href="/a-propos">À propos</a>
             <a href="/contact">Contact</a>
             <a href="/suivi">Suivi</a>
             <a href="/blog">Blog</a>
