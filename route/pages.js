@@ -1171,14 +1171,16 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       if (verification.success) {
         const dossier = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
         if (dossier.rows.length) {
-           await settlePayment({
-             dossierId: dossier.rows[0].id,
+          const settled = await settlePayment({
+          dossierId: dossier.rows[0].id,
              transactionId: transactionId,
              amount: verification.amount,
              method: 'kkiapay',
              source: 'redirect'
            });
-           
+           if (!settled.ok) {
+         return res.send(page("Erreur", `<section class="card" style="text-align:center;"><h1>⚠️ Paiement non utilisable</h1><p>Cette transaction a déjà été utilisée. Si vous avez été débité, contactez-nous.</p><a href="/contact" class="button">Contact</a></section>`, proConnected));
+           }
            return res.send(page("Succès", `
              <section class="card" style="text-align:center; max-width: 600px; margin: 40px auto;">
                <h1 style="color:#10b981; margin-bottom:10px;">🎉 Paiement réussi !</h1>
