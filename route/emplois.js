@@ -164,9 +164,9 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
 
     try {
       await pool.query(
-        `INSERT INTO job_offers (company_name, job_title, city, contract_type, description, status, pro_id, expires_at, contact_phone, contact_whatsapp, contact_email) VALUES ($1,$2,$3,$4,$5,'pending',$6, NOW() + INTERVAL '15 days', $7, $8, $9)`,
-        [req.body.company_name, req.body.job_title, req.body.city, req.body.contract_type, req.body.description, proConnected.pro.id, contactPhone, contactWhatsapp, contactEmail || null]
-      );
+  `INSERT INTO job_offers (company_name, job_title, city, contract_type, description, status, pro_id, expires_at, contact_phone, contact_whatsapp, contact_email, required_documents) VALUES ($1,$2,$3,$4,$5,'pending',$6, NOW() + INTERVAL '15 days', $7, $8, $9, $10)`,
+  [req.body.company_name, req.body.job_title, req.body.city, req.body.contract_type, req.body.description, proConnected.pro.id, contactPhone, contactWhatsapp, contactEmail || null, String(req.body.required_documents || "").trim().slice(0, 1000) || null]
+);
       res.send(page("Succes", "<section class='card' style='max-width: 500px; margin: 40px auto; text-align:center;'><h1>Soumise !</h1><p>Votre offre sera vérifiée avant publication.</p><a href='/mon-espace-pro' class='button'>Retour</a></section>", proConnected));
     } catch (e) { res.status(500).send(page("Erreur", "<h2>Erreur.</h2>", proConnected)); }
   });
