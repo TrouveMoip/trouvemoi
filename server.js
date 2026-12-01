@@ -659,9 +659,9 @@ function page(title, content, proConnected, meta = {}) {
         .footer-col h4 { color: white; margin-bottom: 16px; font-size: 13px; text-transform: uppercase; font-weight: 800; letter-spacing: 1.2px; }
         .footer-brand { color: white; font-size: 24px; font-weight: 800; letter-spacing: -0.8px; margin-bottom: 10px; }
         .footer-brand span { color: #fbbf24; }
-        .footer-col a { display: block; color: #94a3b8; text-decoration: none; padding: 6px 0; font-size: 14px; transition: color 0.2s; }
+        .footer-col a { display: block; color: #cbd5e1; text-decoration: none; padding: 6px 0; font-size: 14px; transition: color 0.2s; }
         .footer-col a:hover { color: white; padding-left: 4px; }
-        .footer-bottom { max-width: 1200px; margin: 32px auto 0; padding-top: 24px; border-top: 1px solid #1e293b; text-align: center; font-size: 13px; color: #64748b; }
+        .footer-bottom { max-width: 1200px; margin: 32px auto 0; padding-top: 24px; border-top: 1px solid #1e293b; text-align: center; font-size: 13px; color: #94a3b8; }
         .desktop-menu { display: flex; gap: 6px; align-items: center; }
         .mobile-menu { display: none; }
         .fancy-label { font-weight: 600; color: #334155; margin-bottom: 6px; display: block; font-size: 14px; }
