@@ -67,8 +67,8 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       links.push({ href: "/admin/parametres", label: "⚙️ Paramètres", badge: 0 });
     }
     if (role !== 'super_admin') {
-  const allowedForModerator =["/admin/candidatures", "/admin/messages", "/admin/emplois", "/admin/abonnements", "/admin/mon-profil"];
-  links = links.filter(l => allowedForModerator.includes(l.href));
+     const allowedForModerator =["/admin/candidatures", "/admin/messages", "/admin/emplois", "/admin/abonnements", "/admin/mon-profil", "/admin/scanner"];
+      links = links.filter(l => allowedForModerator.includes(l.href));
 }
     const roleLabel = role === 'super_admin' ? '👑 Super Admin' : '🛡️ Modérateur';
 
