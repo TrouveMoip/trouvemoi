@@ -53,6 +53,8 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       { href: "/admin/blog", label: "📝 Blog", badge: 0 },
       { href: "/admin/logs", label: "🗂️ Journal", badge: 0 },
       { href: "/admin/qrcode", label: "📱 QR Code", badge: 0 },
+      { href: "/admin/scanner", label: "📷 Scanner", badge: 0 },
+      { href: "/admin/billetterie", label: "🎟️ Billetterie", badge: 0 },
       { href: "/admin/notifications", label: "📨 Notifications", badge: notificationsFailed },
       { href: "/admin/mon-profil", label: "👤 Mon Profil", badge: 0 }
     ];
