@@ -701,6 +701,7 @@ img { max-width: 100%; }
             <div class="desktop-menu">
               <a href="/">Professionnels</a>
               <a href="/emplois">Emploi</a>
+              <a href="/billetterie">🎟️ Événements</a>
               ${!proConnected ? `<a href="/devenir-professionnel">Devenir pro</a>` : `<a href="/publier-emploi">Publier une offre</a>`}
               <a href="/mes-favoris">❤️ Favoris</a>
               <a href="/mon-espace-pro" class="nav-cta">Espace pro</a>
@@ -713,6 +714,7 @@ img { max-width: 100%; }
               <div class="main-links">
                 <a href="/">Professionnels</a>
                 <a href="/emplois">Emploi</a>
+                <a href="/billetterie">🎟️ Événements</a>
               <button class="burger-btn" aria-label="Ouvrir le menu" onclick="document.getElementById('mobile-dropdown').classList.toggle('show')">☰</button>
               </div>
               <div id="mobile-dropdown" class="mobile-dropdown">
@@ -744,6 +746,7 @@ img { max-width: 100%; }
             <a href="/">Professionnels</a>
             <a href="/mes-favoris">Mes favoris</a>
             <a href="/emplois">Offres d'emploi</a>
+            <a href="/billetterie">🎟️ Événements</a>
             <a href="/devenir-professionnel">Devenir professionnel</a>
             <a href="/mon-espace-pro">Espace pro</a>
           </div>
