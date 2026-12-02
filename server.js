@@ -1492,6 +1492,7 @@ const candidaturesRoutes = require('./route/candidatures');
 const proRoutes = require('./route/pro');
 const emploisRoutes = require('./route/emplois');
 const adminRoutes = require('./route/admin');
+const billetterieRoutes = require('./route/billetterie');
 
 // --- BRANCHEMENT DES ROUTES ---
 app.use('/', pagesRoutes(pool, page, getConnectedPro, getOrCreateVisitorId, escapeHtml, renderStars, renderKycBadge, getDisplayName, APP_URL, cleanBeninPhone, takeRateLimit, verifyKkiapayTransaction, settlePayment, PAYMENT_AMOUNT, verifyOTP, QUARTIERS_BENIN, verifyRecaptcha));
@@ -1505,7 +1506,7 @@ app.use('/', emploisRoutes(pool, page, getConnectedPro, escapeHtml, cleanBeninPh
 app.use('/', agencesRoutes(pool, page, getConnectedPro, escapeHtml, safeCoord, cleanBeninPhone, upload, uploadToCloudinary, deleteFromCloudinary, BYPASS_PAYMENT, verifyKkiapayTransaction));
 
 app.use('/admin', adminRoutes(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, null, verifySessionToken, readCookie, clearSessionCookie, createSessionToken, setSessionCookie, safeEqual, process.env.ADMIN_PASSWORD, verifyTotp, process.env.ADMIN_TOTP_SECRET, SESSION_COOKIE, SESSION_DURATION, logAdminAction, takeRateLimit, clearRateLimit, generateUniqueProCode, deleteFromCloudinary, sendSMS));
-
+app.use('/', billetterieRoutes(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary));
 // --- PAGE 404 ---
 app.use((req, res) => {
   res.status(404).send(page("Page introuvable", `
