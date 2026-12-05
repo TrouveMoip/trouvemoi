@@ -1570,6 +1570,38 @@ async function startServer() {
       { name: "Atelier de couture", cat: "Artisanat & Construction" }, { name: "Atelier de broderie", cat: "Artisanat & Construction" }, { name: "Atelier de menuiserie", cat: "Artisanat & Construction" }, { name: "Atelier de soudure", cat: "Artisanat & Construction" }, { name: "Atelier de mécanique", cat: "Artisanat & Construction" }, { name: "Atelier de réparation de téléphones", cat: "Artisanat & Construction" }, { name: "Atelier de réparation informatique", cat: "Artisanat & Construction" }, { name: "Atelier de réparation électroménager", cat: "Artisanat & Construction" }, { name: "Atelier de réparation électronique", cat: "Artisanat & Construction" }, { name: "Atelier de réparation de réfrigérateurs", cat: "Artisanat & Construction" }, { name: "Entreprise de plomberie", cat: "Artisanat & Construction" }, { name: "Entreprise d'électricité", cat: "Artisanat & Construction" }, { name: "Entreprise de construction", cat: "Artisanat & Construction" }, { name: "Entreprise de BTP", cat: "Artisanat & Construction" }, { name: "Entreprise de carrelage", cat: "Artisanat & Construction" }, { name: "Entreprise de peinture bâtiment", cat: "Artisanat & Construction" }, { name: "Entreprise de vitrerie", cat: "Artisanat & Construction" }, { name: "Entreprise de climatisation", cat: "Artisanat & Construction" }, { name: "Entreprise de forage", cat: "Artisanat & Construction" }, { name: "Entreprise de forage et installation de pompes", cat: "Artisanat & Construction" }, { name: "Entreprise de décoration intérieure", cat: "Artisanat & Construction" }, { name: "Entreprise de menuiserie aluminium", cat: "Artisanat & Construction" }, { name: "Entreprise de menuiserie bois", cat: "Artisanat & Construction" }, { name: "Atelier de fabrication métallique", cat: "Artisanat & Construction" }, { name: "Entreprise de paysagisme", cat: "Artisanat & Construction" },
       { name: "Salon de beauté", cat: "Beauté & Mode" }, { name: "Salon de coiffure", cat: "Beauté & Mode" }, { name: "Salon de coiffure mixte", cat: "Beauté & Mode" }, { name: "Institut de beauté", cat: "Beauté & Mode" }, { name: "Salon de manucure", cat: "Beauté & Mode" }, { name: "Salon de pédicure", cat: "Beauté & Mode" }, { name: "Centre de soins capillaires", cat: "Beauté & Mode" }, { name: "Salon de tresses", cat: "Beauté & Mode" }, { name: "Atelier de confection", cat: "Beauté & Mode" }, { name: "Pressing", cat: "Beauté & Mode" }, { name: "Blanchisserie", cat: "Beauté & Mode" }, { name: "Teinturerie", cat: "Beauté & Mode" }, { name: "Photographe professionnel", cat: "Beauté & Mode" }, { name: "Studio photo", cat: "Beauté & Mode" }, { name: "Studio d'enregistrement", cat: "Beauté & Mode" }, { name: "Imprimerie", cat: "Beauté & Mode" }, { name: "Centre de photocopie", cat: "Beauté & Mode" }, { name: "Cybercafé", cat: "Beauté & Mode" },
       { name: "Service de secrétariat", cat: "Autres Services" }, { name: "Service de traduction", cat: "Autres Services" }, { name: "Service de rédaction", cat: "Autres Services" }, { name: "Service informatique", cat: "Autres Services" }, { name: "Service de dépannage", cat: "Autres Services" }, { name: "Service de livraison à domicile", cat: "Autres Services" }, { name: "Service de jardinage", cat: "Autres Services" }, { name: "Service de décoration", cat: "Autres Services" }, { name: "Service traiteur", cat: "Autres Services" }, { name: "Service de location de matériel", cat: "Autres Services" }, { name: "Service événementiel", cat: "Autres Services" }, { name: "Service de maintenance", cat: "Autres Services" }, { name: "Service de réparation", cat: "Autres Services" }, { name: "Service de nettoyage à domicile", cat: "Autres Services" }, { name: "Autres activités", cat: "Autres Services" }
+      // ✅ ASSAINISSEMENT & ENVIRONNEMENT
+{ name: "Déménageur", cat: "Assainissement & Environnement" },
+{ name: "Désinsectiseur", cat: "Assainissement & Environnement" },
+{ name: "Dératiseur", cat: "Assainissement & Environnement" },
+{ name: "Fumigateur", cat: "Assainissement & Environnement" },
+{ name: "Collecteur de déchets", cat: "Assainissement & Environnement" },
+{ name: "Agent d'assainissement", cat: "Assainissement & Environnement" },
+{ name: "Vidangeur de fosses septiques", cat: "Assainissement & Environnement" },
+{ name: "Nettoyeur de réservoirs d'eau", cat: "Assainissement & Environnement" },
+
+// ✅ PROPRETÉ & DOMICILE
+{ name: "Laveur de tapis et moquettes", cat: "Propreté & Domicile" },
+{ name: "Nettoyeur de canapés", cat: "Propreté & Domicile" },
+{ name: "Nettoyeur de vitres", cat: "Propreté & Domicile" },
+{ name: "Plieur de linge", cat: "Propreté & Domicile" },
+{ name: "Garde d'enfants à domicile", cat: "Propreté & Domicile" },
+{ name: "Aide à domicile", cat: "Propreté & Domicile" },
+{ name: "Auxiliaire de vie", cat: "Propreté & Domicile" },
+
+// ✅ ANIMAUX
+{ name: "Pet-sitter", cat: "Animaux" },
+{ name: "Toiletteur pour animaux", cat: "Animaux" },
+
+// ✅ ÉVÉNEMENTIEL
+{ name: "Organisateur de cérémonies", cat: "Événementiel" },
+{ name: "Loueur de chaises et bâches", cat: "Événementiel" },
+{ name: "Loueur de sonorisation", cat: "Événementiel" },
+{ name: "Loueur de matériel audiovisuel", cat: "Événementiel" },
+{ name: "DJ", cat: "Événementiel" },
+{ name: "Animateur événementiel", cat: "Événementiel" },
+{ name: "Maître de cérémonie", cat: "Événementiel" },
+{ name: "Décorateur de fêtes", cat: "Événementiel" },
     ];
 
     for (let m of metiersOfficiels) {
