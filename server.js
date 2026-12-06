@@ -1077,24 +1077,26 @@ app.get("/captcha.js", (req, res) => {
 })();
 `);
 });
-// 1. Route pour ENVOYER le code par SMS
+// 1. Route pour ENVOYER le code (WhatsApp > Email > SMS)
 app.post("/api/send-otp", express.json(), async (req, res) => {
   const phone = cleanBeninPhone(req.body.phone);
-if (!phone) {
-  return res.status(400).json({
-    ok: false,
-    error: "Numéro invalide (01XXXXXXXX)"
-  });
-}
+  const email = req.body.email; // <-- NOUVEAU : On récupère l'email (même s'il est optionnel)
 
-if (!(await verifyRecaptcha(req.body.recaptcha, req.ip))) {
-  return res.status(400).json({
-    ok: false,
-    error: "Vérification anti-robot échouée. Cochez la case et réessayez."
-  });
-}
+  if (!phone) {
+    return res.status(400).json({
+      ok: false,
+      error: "Numéro invalide (01XXXXXXXX)"
+    });
+  }
 
-const ipKey = `otp_ip:${req.ip || 'unknown'}`;
+  if (!(await verifyRecaptcha(req.body.recaptcha, req.ip))) {
+    return res.status(400).json({
+      ok: false,
+      error: "Vérification anti-robot échouée. Cochez la case et réessayez."
+    });
+  }
+
+  const ipKey = `otp_ip:${req.ip || 'unknown'}`;
   if (!(await takeRateLimit(ipKey, 5, 15 * 60 * 1000))) {
     return res.status(429).json({
       ok: false,
@@ -1116,20 +1118,19 @@ const ipKey = `otp_ip:${req.ip || 'unknown'}`;
     await pool.query(
       `INSERT INTO otp_codes (phone, code, expires_at) VALUES ($1, $2, $3)
       ON CONFLICT (phone)
-DO UPDATE SET
-  code = $2,
-  expires_at = $3,
-  used_at = NULL`,
+      DO UPDATE SET
+        code = $2,
+        expires_at = $3,
+        used_at = NULL`,
       [phone, code, expiresAt]
     );
 
-    const smsResult = await envoyerMessageIntelligent(
-  phone,
-  `Votre code TrouveMoi est : ${code}. Il expire dans 10 minutes.`,
-  code
-);
+    // --- MODIFICATION ICI ---
+    // On utilise notre nouvelle fonction envoyerOTP (qui gère la cascade WhatsApp -> Email -> SMS)
+    const otpEnvoye = await envoyerOTP(phone, email, code);
 
-    if (smsResult?.error) {
+    // Si la fonction a échoué sur les 3 canaux
+    if (!otpEnvoye) {
       await pool.query(
         `DELETE FROM otp_codes WHERE phone = $1`,
         [phone]
@@ -1137,13 +1138,13 @@ DO UPDATE SET
 
       return res.status(502).json({
         ok: false,
-        error: "Impossible d'envoyer le SMS."
+        error: "Impossible d'envoyer le code (problème technique)."
       });
     }
 
     return res.json({
       ok: true,
-      message: "Code envoyé par SMS."
+      message: "Code envoyé avec succès."
     });
   } catch (e) {
     console.error("Erreur génération OTP:", e.message);
@@ -1153,7 +1154,6 @@ DO UPDATE SET
     });
   }
 });
-
 // 2. Route pour VÉRIFIER le code
 async function verifyOTP(phone, code) {
   if (!phone || !code) return false;
