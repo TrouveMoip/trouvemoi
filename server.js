@@ -241,6 +241,114 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
       })
     });
 
+    // --- FONCTION D'ENVOI D'EMAIL VIA INFOBIP ---
+async function sendEmailInfobip(toEmail, subject, htmlContent) {
+  if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
+    console.error("❌ Infobip Email non configuré");
+    return { success: false, error: "Configuration manquante" };
+  }
+
+  try {
+    const response = await fetch(`${process.env.INFOBIP_BASE_URL}/email/4/messages`, {
+      method: "POST",
+      headers: {
+        "Authorization": `App ${process.env.INFOBIP_API_KEY}`,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({
+        messages: [{
+          destinations: [{ to: [{ address: toEmail }] }],
+          sender: process.env.EMAIL_SENDER || "no-reply@trouvemoi.bj",
+          content: {
+            subject: subject,
+            html: htmlContent,
+            text: htmlContent.replace(/<[^>]*>?/gm, '') // Convertit le HTML en texte brut au cas où
+          }
+        }]
+      })
+    });
+
+    const data = await response.json();
+    
+    // Si Infobip renvoie un code 200, c'est que l'email est parti
+    if (response.ok) {
+      console.log(`✅ Email envoyé à ${toEmail}`);
+      return { success: true, data };
+    } else {
+      console.error(`❌ Échec email à ${toEmail}`, data);
+      return { success: false, error: data };
+    }
+  } catch (error) {
+    console.error("❌ Erreur réseau Email :", error.message);
+    return { success: false, error: error.message };
+  }
+}
+    // --- 1. FONCTION POUR L'OTP (WhatsApp > Email > SMS) ---
+async function envoyerOTP(userPhone, userEmail, otpCode) {
+  let messageSent = false;
+  const textMessage = `Votre code de vérification Trouvemoi est : ${otpCode}`;
+
+  // A. Tenter WhatsApp
+  if (userPhone) {
+    try {
+      // On suppose que votre fonction renvoie une promesse
+      await sendWhatsAppInfobip(userPhone, textMessage);
+      console.log("✅ OTP envoyé par WhatsApp");
+      messageSent = true;
+    } catch (error) {
+      console.log("⚠️ Échec WhatsApp (Pas de WhatsApp ou erreur), on tente l'email...");
+    }
+  }
+
+  // B. Tenter Email (Si WhatsApp a échoué et que l'email existe)
+  if (!messageSent && userEmail) {
+    const emailResult = await sendEmailInfobip(
+      userEmail, 
+      "Code de vérification", 
+      `<p>${textMessage}</p>`
+    );
+    if (emailResult.success) {
+      console.log("✅ OTP envoyé par Email");
+      messageSent = true;
+    }
+  }
+
+  // C. Tenter SMS (Dernier recours)
+  if (!messageSent && userPhone) {
+    try {
+      await sendSMS(userPhone, `Trouvemoi: Code ${otpCode}`);
+      console.log("✅ OTP envoyé par SMS (dernier recours)");
+      messageSent = true;
+    } catch (error) {
+      console.error("❌ ÉCHEC TOTAL : Impossible d'envoyer l'OTP.");
+    }
+  }
+
+  return messageSent;
+}
+
+// --- 2. FONCTION POUR LE MESSAGE DE BIENVENUE (Email + WhatsApp, sinon SMS) ---
+async function envoyerBienvenue(userPhone, userEmail, userName) {
+  let atLeastOneSent = false;
+  const textMessage = `Bienvenue ${userName} sur Trouvemoi.bj ! Votre compte est validé.`;
+
+  // A. Envoyer sur WhatsApp ET Email en même temps (si dispos)
+  if (userPhone) {
+    await sendWhatsAppInfobip(userPhone, textMessage).catch(() => console.log("⚠️ Échec WhatsApp Bienvenue"));
+    atLeastOneSent = true;
+  }
+
+  if (userEmail) {
+    await sendEmailInfobip(userEmail, "Bienvenue sur Trouvemoi !", `<h1>${textMessage}</h1>`).catch(() => console.log("⚠️ Échec Email Bienvenue"));
+    atLeastOneSent = true;
+  }
+
+  // B. Si aucun des deux n'était disponible, on tente le SMS
+  if (!atLeastOneSent && userPhone) {
+    await sendSMS(userPhone, `Trouvemoi: ${textMessage}`).catch(() => console.log("❌ Échec SMS Bienvenue"));
+  }
+}
     const data = await response.json();
     console.log("📱 WhatsApp Infobip réponse :", JSON.stringify(data));
 
