@@ -1209,8 +1209,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     if (!trackingCode || !transactionId) return res.redirect(303, "/");
 
     try {
-      const verification = await verifyKkiapayTransaction(transactionId);
-      
+   const verification = await verifyPayment(req.query.provider || "kkiapay", transactionId);      
       if (verification.success) {
         const dossier = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
         if (dossier.rows.length) {
