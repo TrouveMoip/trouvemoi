@@ -1334,25 +1334,25 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
 
   try {
     const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
-        "Content-Type": "application/json",
-        "Idempotency-Key": idempotencyKey
-      },
-      body: JSON.stringify({
-        amount: String(montant), 
-        currency: "XOF",
-        country: "BJ",
-        description: description || "Paiement TrouveMoi",
-        customer: {
-  email: String(email || "client@trouvemoi.bj"),
-  first_name: String(nom || "Donateur"),
-  last_name: String("TrouveMoi"), // On force la conversion en texte
-  phone: String(telephone)
-      })
-    });
-
+  method: "POST",
+  headers: {
+    "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
+    "Content-Type": "application/json",
+    "Idempotency-Key": idempotencyKey
+  },
+  body: JSON.stringify({
+    amount: String(montant), 
+    currency: "XOF",
+    country: "BJ",
+    description: description || "Paiement TrouveMoi",
+    customer: {
+      email: String(email || "client@trouvemoi.bj"),
+      first_name: String(nom || "Donateur"),
+      last_name: String("TrouveMoi"),
+      phone: String(telephone) 
+    }
+  })
+});
     const data = await response.json();
 
     if (response.ok && data.data && data.data.checkout_url) {
