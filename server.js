@@ -1524,7 +1524,7 @@ function retourEtape1() {
   document.getElementById('etape-don-1').style.display = 'block';
 }
 
-async function payerDonSasPay(e) {
+async function payerDonSasPay() { // On enlève le (e)
   const amount = parseInt(document.getElementById('custom-amount').value);
   const phone = document.getElementById('donor-phone').value.trim();
   const email = document.getElementById('donor-email').value.trim();
@@ -1536,27 +1536,20 @@ async function payerDonSasPay(e) {
   if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102)."); return; }
   if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
 
-  const btn = e.target;
-  btn.innerText = "Traitement...";
-  btn.disabled = true;
+  // On cible le bouton par son ID pour être sûr de le désactiver
+  const btn = document.getElementById('btn-payer-saspay');
+  if (btn) { btn.innerText = "Traitement..."; btn.disabled = true; }
 
   try {
     const response = await fetch('/api/paiement/saspay/initier', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-  amount: String(montant), 
-  currency: "XOF",
-  country: "BJ",
-  description: description || "Don TrouveMoi",
-  customer: {
-    email: email || "client@trouvemoi.bj", // 👈 On donne l'email reçu du formulaire
-    first_name: nom || "Donateur",         // 👈 Le nom
-    last_name: "TrouveMoi",                // 👈 Le nom de famille exigé par SasPay
-    phone: telephone 
-  },
-  network: "mtn_bj"
-})
+        montant: amount,
+        telephone: "+229" + phone,
+        nom: donorName,
+        email: email
+      })
     });
     
     const data = await response.json();
@@ -1565,13 +1558,12 @@ async function payerDonSasPay(e) {
       window.location.href = data.checkout_url;
     } else {
       alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
-      btn.innerText = "💳 Payer maintenant";
-      btn.disabled = false;
+      if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
     }
   } catch (error) {
-    alert("Erreur réseau. Impossible de contacter le serveur.");
-    btn.innerText = "💳 Payer maintenant";
-    btn.disabled = false;
+    console.error("Erreur détaillée :", error);
+    alert("Erreur réseau. Vérifiez les logs de Render.");
+    if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
   }
 }
   </script>
