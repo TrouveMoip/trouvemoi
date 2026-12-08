@@ -177,7 +177,7 @@ async function sendSMS(telephone, message) {
       },
       body: JSON.stringify({
         messages: [{
-          sender: "InfoSMS", // ⚠️ Obligatoire en trial
+          sender: "TrouveMoi", 
           destinations: [{ to: cleanPhone }],
           content: { text: message }
         }]
