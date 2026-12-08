@@ -1464,12 +1464,22 @@ app.get("/soutenir", async (req, res) => {
         </label>
       </div>
       
-      <div id="name-field" style="margin-bottom:15px;">
-        <label style="font-size:14px; display:block; margin-bottom:5px;">Votre nom (ou nom de l'entreprise) :</label>
-        <input type="text" id="donor-name" placeholder="Ex: Jean Dupont" style="text-align:center; max-width:350px; margin:0 auto; padding:12px; width:100%; border:1px solid #cbd5e0; border-radius:8px;">
-      </div>
-      
-      <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+      <div style="margin-bottom:15px; display:flex; align-items:center; justify-content:center; gap:10px;">
+  <input type="checkbox" id="is-anonymous" onchange="toggleNameField()" style="width:20px; height:20px;">
+  <label for="is-anonymous" style="cursor:pointer; font-weight:500;">Je préfère rester anonyme</label>
+</div>
+
+<div id="name-field" style="margin-bottom:15px;">
+  <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre nom :</label>
+  <input type="text" id="donor-name" placeholder="Ex: Jean Dupont" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+</div>
+
+<div style="margin-bottom:20px;">
+  <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre numéro de téléphone (Mobile Money) :</label>
+  <input type="tel" id="donor-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+</div>
+
+<div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
   <button type="button" onclick="payerDonSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
     🟢 Faire un don avec SasPay
   </button>
@@ -1477,7 +1487,6 @@ app.get("/soutenir", async (req, res) => {
     🔵 Faire un don avec Kkiapay
   </button>
 </div>
-    </div>
     <p style="margin-top:20px;"><a href="/" style="color:#6b7280; font-size:14px;">← Retour à l'accueil</a></p>
   </section>
 
@@ -1531,43 +1540,47 @@ app.get("/soutenir", async (req, res) => {
       }
     });
     async function payerDonSasPay() {
+  // On récupère le montant, le nom et le téléphone tapés par le client
   const amount = parseInt(document.getElementById('custom-amount').value);
+  const phone = document.getElementById('donor-phone').value.trim();
+  const isAnon = document.getElementById('is-anonymous').checked;
+  
+  // Si anonyme, on met "Anonyme", sinon on prend le nom écrit
+  let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
+
+  // Vérifications de sécurité
   if (!amount || amount < 100) { 
     alert("Le montant minimum est de 100 FCFA."); 
     return; 
   }
-  
-  const isAnon = document.getElementById('is-anonymous').checked;
-  let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
-  if (!isAnon && !donorName) { 
-    alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); 
-    return; 
+  if (!isAnon && !donorName) {
+    alert("Veuillez entrer votre nom ou cocher 'Anonyme'.");
+    return;
   }
-
-  // 👇 NOUVEAU : On demande le numéro de téléphone pour le paiement
-  let phone = prompt("Pour le paiement Mobile Money, veuillez entrer votre numéro de téléphone (ex: 0196579102) :");
-  
   if (!phone || !/^01[0-9]{8}$/.test(phone)) {
-    alert("Numéro de téléphone invalide ou annulé. Le paiement est impossible sans numéro.");
+    alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102).");
     return;
   }
 
+  // On envoie tout ça au serveur
   try {
     const response = await fetch('/api/paiement/saspay/initier', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         montant: amount,
-        telephone: "+229" + phone, // On ajoute l'indicatif du Bénin
-        description: "Don TrouveMoi - " + donorName
+        telephone: "+229" + phone, // Ajoute l'indicatif du Bénin
+        nom: donorName
       })
     });
     
     const data = await response.json();
+    
+    // Si SasPay nous donne le lien, on redirige le client
     if (data.ok && data.checkout_url) {
       window.location.href = data.checkout_url;
     } else {
-      alert("Erreur SasPay : " + (data.error || "Impossible d'initier le don."));
+      alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
     }
   } catch (error) {
     console.error(error);
