@@ -1357,19 +1357,23 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
     const data = await response.json();
 
     // Si SasPay a bien accepté d'envoyer le push (même s'il n'y a pas d'URL)
-if (response.ok && data.data && data.data.status === 'PENDING') {
-  return res.json({ 
-    ok: true, 
-    status: 'PENDING',
-    message: "Une demande de paiement a été envoyée sur votre téléphone." 
-  });
-} 
-// Si c'est un vrai échec
-else {
-  console.error("Erreur initiation SasPay :", data);
-  return res.status(400).json({ ok: false, error: data.error?.message || "Échec de l'initiation." });
-}
+if (response.ok && data.data) {
+      return res.json({ 
+        ok: true, 
+        status: data.data.status || 'PENDING',
+        message: "Une demande de paiement a été envoyée sur votre téléphone." 
+      });
+    } else {
+      console.error("Erreur initiation SasPay :", data);
+      return res.status(400).json({ ok: false, error: data.error?.message || "Échec de l'initiation." });
+    }
+
+  } catch (error) {
+    console.error("Erreur réseau SasPay :", error.message);
+    return res.status(500).json({ ok: false, error: "Erreur serveur." });
+  }
 });
+
 app.post("/webhooks/kkiapay", express.json({ limit: "100kb" }), async (req, res) => {
   if (BYPASS_PAYMENT) return res.status(200).json({ received: true });
   try {
