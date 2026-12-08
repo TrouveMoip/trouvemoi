@@ -1545,11 +1545,18 @@ async function payerDonSasPay(e) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        montant: amount,
-        telephone: "+229" + phone,
-        nom: donorName,
-        email: email
-      })
+  amount: String(montant), 
+  currency: "XOF",
+  country: "BJ",
+  description: description || "Don TrouveMoi",
+  customer: {
+    email: email || "client@trouvemoi.bj", // 👈 On donne l'email reçu du formulaire
+    first_name: nom || "Donateur",         // 👈 Le nom
+    last_name: "TrouveMoi",                // 👈 Le nom de famille exigé par SasPay
+    phone: telephone 
+  },
+  network: "mtn_bj"
+})
     });
     
     const data = await response.json();
