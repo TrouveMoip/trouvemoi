@@ -349,24 +349,26 @@ async function sendEmailInfobip(toEmail, subject, htmlContent) {
 async function envoyerOTP(userPhone, userEmail, otpCode) {
   let messageSent = false;
   const textMessage = `Votre code de vérification Trouvemoi est : ${otpCode}`;
+  
+  // L'interrupteur : on regarde si WhatsApp est activé dans Render
+  const whatsappEnabled = process.env.WHATSAPP_OTP_ENABLED === "true";
 
-  // A. Tenter WhatsApp
-  if (userPhone) {
+  // A. Tenter WhatsApp (seulement si l'interrupteur est sur true)
+  if (whatsappEnabled && userPhone) {
     try {
-      // On suppose que votre fonction renvoie une promesse
       await sendWhatsAppInfobip(userPhone, textMessage);
       console.log("✅ OTP envoyé par WhatsApp");
       messageSent = true;
     } catch (error) {
-      console.log("⚠️ Échec WhatsApp (Pas de WhatsApp ou erreur), on tente l'email...");
+      console.log("⚠️ Échec WhatsApp, on tente l'email...");
     }
   }
 
-  // B. Tenter Email (Si WhatsApp a échoué et que l'email existe)
+  // B. Tenter Email (si WhatsApp a échoué ou est désactivé, et que l'email existe)
   if (!messageSent && userEmail) {
     const emailResult = await sendEmailInfobip(
       userEmail, 
-      "Code de vérification", 
+      "Code de vérification TrouveMoi", 
       `<p>${textMessage}</p>`
     );
     if (emailResult.success) {
@@ -378,8 +380,8 @@ async function envoyerOTP(userPhone, userEmail, otpCode) {
   // C. Tenter SMS (Dernier recours)
   if (!messageSent && userPhone) {
     try {
-      await sendSMS(userPhone, `Trouvemoi: Code ${otpCode}`);
-      console.log("✅ OTP envoyé par SMS (dernier recours)");
+      await sendSMS(userPhone, `TrouveMoi: Code ${otpCode}`);
+      console.log("✅ OTP envoyé par SMS");
       messageSent = true;
     } catch (error) {
       console.error("❌ ÉCHEC TOTAL : Impossible d'envoyer l'OTP.");
