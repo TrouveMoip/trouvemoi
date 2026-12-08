@@ -1259,6 +1259,52 @@ app.get("/manifest.json", (req, res) => {
   });
 });
 
+// --- ROUTE POUR INITIER UN PAIEMENT SASPAY ---
+app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
+  const { montant, telephone, email, nom, description } = req.body;
+  
+  if (!montant || !telephone) {
+    return res.status(400).json({ ok: false, error: "Montant et téléphone requis." });
+  }
+
+  const idempotencyKey = crypto.randomUUID(); 
+
+  try {
+    const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey
+      },
+      body: JSON.stringify({
+        amount: String(montant), 
+        currency: "XOF",
+        country: "BJ",
+        description: description || "Paiement TrouveMoi",
+        customer: {
+          email: email || "",
+          first_name: nom || "",
+          last_name: "",
+          phone: telephone 
+        },
+        network: "mtn_bj"
+      })
+    });
+
+    const data = await response.json();
+
+    if (response.ok && data.data && data.data.checkout_url) {
+      return res.json({ ok: true, checkout_url: data.data.checkout_url });
+    } else {
+      console.error("Erreur initiation SasPay :", data);
+      return res.status(400).json({ ok: false, error: data.error?.message || "Échec de l'initiation." });
+    }
+  } catch (error) {
+    console.error("Erreur réseau SasPay :", error.message);
+    return res.status(500).json({ ok: false, error: "Erreur serveur." });
+  }
+});
 app.post("/webhooks/kkiapay", express.json({ limit: "100kb" }), async (req, res) => {
   if (BYPASS_PAYMENT) return res.status(200).json({ received: true });
   try {
