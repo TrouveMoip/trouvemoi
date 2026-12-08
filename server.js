@@ -556,6 +556,39 @@ try {
   } catch (e) { return { success: false }; } 
 }
 
+// --- FONCTION DE VÉRIFICATION SASPAY ---
+async function verifySasPayTransaction(paymentId) {
+  try {
+    const res = await fetch(`https://api.saspay.me/api/v1/payments/${paymentId}/verify/`, {
+      method: "GET",
+      headers: {
+        "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
+        "Accept": "application/json"
+      }
+    });
+    if (!res.ok) return { success: false };
+    
+    const data = await res.json();
+    const transaction = data.data || data; 
+    
+    return {
+      success: transaction.status === "SUCCESS",
+      amount: Number(transaction.amount || 0),
+      reference: transaction.reference || paymentId,
+      method: transaction.network || "mobile_money"
+    };
+  } catch (e) {
+    console.error("Erreur vérification SasPay :", e.message);
+    return { success: false };
+  }
+}
+
+// --- FONCTION GÉNÉRIQUE (POUR CHOISIR ENTRE KKIPAY ET SASPAY) ---
+async function verifyPayment(provider, transactionId) {
+  if (provider === "saspay") return await verifySasPayTransaction(transactionId);
+  if (provider === "kkiapay") return await verifyKkiapayTransaction(transactionId);
+  return { success: false, error: "Fournisseur inconnu" };
+}
 async function settlePayment({ dossierId, transactionId, amount, method, source }) {
   const client = await pool.connect();
   try {
