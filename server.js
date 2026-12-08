@@ -1544,23 +1544,23 @@ app.get("/soutenir", async (req, res) => {
     return; 
   }
 
+  // 👇 NOUVEAU : On demande le numéro de téléphone pour le paiement
+  let phone = prompt("Pour le paiement Mobile Money, veuillez entrer votre numéro de téléphone (ex: 0196579102) :");
+  
+  if (!phone || !/^01[0-9]{8}$/.test(phone)) {
+    alert("Numéro de téléphone invalide ou annulé. Le paiement est impossible sans numéro.");
+    return;
+  }
+
   try {
     const response = await fetch('/api/paiement/saspay/initier', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-  amount: String(amount), // Doit être une chaîne
-  currency: "XOF",
-  country: "BJ",
-  description: "Don TrouveMoi - " + donorName,
-  customer: {
-    email: "client@example.com", // 👈 Champ obligatoire
-    first_name: donorName.split(' ')[0] || "Donateur", // 👈 Champ obligatoire
-    last_name: donorName.split(' ')[1] || "TrouveMoi", // 👈 Champ obligatoire
-    phone: "+2290196579102" // 👈 Champ obligatoire (avec un vrai numéro)
-  },
-  network: "mtn_bj" // "mtn_bj" pour MTN, "moov_bj" pour Moov
-})
+        montant: amount,
+        telephone: "+229" + phone, // On ajoute l'indicatif du Bénin
+        description: "Don TrouveMoi - " + donorName
+      })
     });
     
     const data = await response.json();
