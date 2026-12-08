@@ -11,6 +11,67 @@ const helmet = require("helmet");
 
 // --- CONFIGURATION --- 
 const app = express(); 
+// --- WEBHOOK SASPAY (SÉCURISÉ) ---
+app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (req, res) => {
+  const signature = req.get("X-Webhook-Signature");
+  const timestamp = req.get("X-Webhook-Timestamp");
+  const rawBody = req.body.toString("utf8");
+
+  const expected = crypto
+    .createHmac("sha256", process.env.SASPAY_WEBHOOK_SECRET)
+    .update(`${timestamp}.${rawBody}`)
+    .digest("hex");
+
+  if (!safeEqual(signature, expected)) {
+    return res.status(401).send("Signature invalide");
+  }
+
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
+    return res.status(401).send("Timestamp expiré");
+  }
+
+  try {
+    const body = JSON.parse(rawBody);
+    const paymentId = body.payment_id || body.transaction_reference;
+    
+    if (!paymentId) return res.status(200).send("OK");
+
+    // 1. On vérifie que le paiement est bien réel auprès de SasPay
+    const verification = await verifySasPayTransaction(paymentId);
+    if (!verification.success) {
+      return res.status(200).json({ received: true, verified: false });
+    }
+
+    // 2. On cherche à quel dossier appartient cette transaction
+    // (SasPay renvoie la référence qu'on lui a envoyée lors de l'initiation)
+    let trackingCode = String(verification.reference || "").trim().toUpperCase();
+    
+    if (!trackingCode) return res.status(200).json({ received: true, verified: false, reason: "reference absente" });
+
+    // On cherche le professionnel dans la base de données
+    const dossierResult = await pool.query(`SELECT * FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
+    
+    if (!dossierResult.rows.length) {
+      return res.status(200).json({ received: true, verified: true, matched: false });
+    }
+    const dossier = dossierResult.rows[0];
+
+    // 3. On valide le paiement en base de données
+    const settlement = await settlePayment({
+      dossierId: dossier.id,
+      transactionId: paymentId, // L'ID de transaction SasPay
+      amount: verification.amount,
+      method: verification.method,
+      source: "webhook_saspay"
+    });
+
+    return res.status(200).json({ received: true, processed: settlement.ok });
+    
+  } catch (error) {
+    console.error("Erreur webhook SasPay :", error.message);
+    return res.status(200).json({ received: true, error: true });
+  }
+});
 const PORT = process.env.PORT || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 const COOKIE_SECURE = IS_PRODUCTION ? "; Secure" : "";
@@ -1357,67 +1418,6 @@ if (!safeEqual(provided, webhookSecret)) {
   }
 });
 
-// --- WEBHOOK SASPAY (SÉCURISÉ) ---
-app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (req, res) => {
-  const signature = req.get("X-Webhook-Signature");
-  const timestamp = req.get("X-Webhook-Timestamp");
-  const rawBody = req.body.toString("utf8");
-
-  const expected = crypto
-    .createHmac("sha256", process.env.SASPAY_WEBHOOK_SECRET)
-    .update(`${timestamp}.${rawBody}`)
-    .digest("hex");
-
-  if (!safeEqual(signature, expected)) {
-    return res.status(401).send("Signature invalide");
-  }
-
-  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
-    return res.status(401).send("Timestamp expiré");
-  }
-
-  try {
-    const body = JSON.parse(rawBody);
-    const paymentId = body.payment_id || body.transaction_reference;
-    
-    if (!paymentId) return res.status(200).send("OK");
-
-    // 1. On vérifie que le paiement est bien réel auprès de SasPay
-    const verification = await verifySasPayTransaction(paymentId);
-    if (!verification.success) {
-      return res.status(200).json({ received: true, verified: false });
-    }
-
-    // 2. On cherche à quel dossier appartient cette transaction
-    // (SasPay renvoie la référence qu'on lui a envoyée lors de l'initiation)
-    let trackingCode = String(verification.reference || "").trim().toUpperCase();
-    
-    if (!trackingCode) return res.status(200).json({ received: true, verified: false, reason: "reference absente" });
-
-    // On cherche le professionnel dans la base de données
-    const dossierResult = await pool.query(`SELECT * FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
-    
-    if (!dossierResult.rows.length) {
-      return res.status(200).json({ received: true, verified: true, matched: false });
-    }
-    const dossier = dossierResult.rows[0];
-
-    // 3. On valide le paiement en base de données
-    const settlement = await settlePayment({
-      dossierId: dossier.id,
-      transactionId: paymentId, // L'ID de transaction SasPay
-      amount: verification.amount,
-      method: verification.method,
-      source: "webhook_saspay"
-    });
-
-    return res.status(200).json({ received: true, processed: settlement.ok });
-    
-  } catch (error) {
-    console.error("Erreur webhook SasPay :", error.message);
-    return res.status(200).json({ received: true, error: true });
-  }
-});
 // ✅ Le cron job qui déclenche le nettoyage + relance SMS
 app.get("/cron/cleanup", async (req, res) => {
   const token = req.query.token || req.headers["x-cron-secret"];
