@@ -1540,30 +1540,40 @@ async function payerDonSasPay() { // On enlève le (e)
   if (btn) { btn.innerText = "Traitement..."; btn.disabled = true; }
 
   try {
-    const response = await fetch('/api/paiement/saspay/initier', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        montant: amount,
-        telephone: "+229" + phone,
-        nom: donorName,
-        email: email
-      })
-    });
+  const response = await fetch('/api/paiement/saspay/initier', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      montant: amount,
+      telephone: "+229" + phone,
+      nom: donorName,
+      email: email
+    })
+  });
+  
+  const data = await response.json();
+  
+  // SI LE PAIEMENT EST EN ATTENTE (Push envoyé au téléphone)
+  if (data.success && data.data && data.data.status === 'PENDING') {
+    alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez consulter vos messages et entrer votre code secret Mobile Money pour valider le don.");
     
-    const data = await response.json();
-    
-    if (data.ok && data.checkout_url) {
-      window.location.href = data.checkout_url;
-    } else {
-      alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
-      if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
+    const btn = document.getElementById('btn-payer-saspay');
+    if (btn) { 
+      btn.innerText = "⏳ En attente de votre validation sur le téléphone..."; 
+      btn.disabled = true; 
     }
-  } catch (error) {
-    console.error("Erreur détaillée :", error);
-    alert("Erreur réseau. Vérifiez les logs de Render.");
+  } 
+  // SI UNE ERREUR SURVIENT
+  else {
+    alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
+    const btn = document.getElementById('btn-payer-saspay');
     if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
   }
+} catch (error) {
+  console.error("Erreur détaillée :", error);
+  alert("Erreur réseau. Impossible de contacter le serveur.");
+  const btn = document.getElementById('btn-payer-saspay');
+  if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
 }
   </script>
 `;
