@@ -404,7 +404,11 @@ btn.innerText = "..."; btn.disabled = true;
           const res = await fetch('/api/send-otp', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-           body: JSON.stringify({ phone: phone, recaptcha: captcha })
+           body: JSON.stringify({ 
+           phone: phone, 
+           email: document.getElementById('contact_email') ? document.getElementById('contact_email').value : "", 
+           recaptcha: captcha 
+           })
           });
           const data = await res.json();
           if (data.ok) {
