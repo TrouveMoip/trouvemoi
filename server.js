@@ -1346,12 +1346,10 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         country: "BJ",
         description: description || "Paiement TrouveMoi",
         customer: {
-          email: email || "",
-          first_name: nom || "",
-          last_name: "",
-          phone: telephone 
-        },
-        network: "mtn_bj"
+  email: String(email || "client@trouvemoi.bj"),
+  first_name: String(nom || "Donateur"),
+  last_name: String("TrouveMoi"), // On force la conversion en texte
+  phone: String(telephone)
       })
     });
 
