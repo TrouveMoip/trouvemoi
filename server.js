@@ -1504,62 +1504,41 @@ app.get("/soutenir", async (req, res) => {
   <script src="https://cdn.kkiapay.me/k.js"></script>
   <script>
     function toggleNameField() {
-      const isAnon = document.getElementById('is-anonymous').checked;
-      document.getElementById('name-field').style.display = isAnon ? 'none' : 'block';
-      if (isAnon) document.getElementById('donor-name').value = "";
-    }
+  const isAnon = document.getElementById('is-anonymous').checked;
+  document.getElementById('name-field').style.display = isAnon ? 'none' : 'block';
+}
 
-    function payerDonKkiapay() {
-      // On récupère le montant depuis l'input
-      const amountInput = document.getElementById('custom-amount');
-      const amount = parseInt(amountInput.value);
-      
-      if (!amount || amount < 100) { 
-        alert("Le montant minimum est de 100 FCFA."); 
-        return; 
-      }
+function afficherFormulaireSasPay() {
+  const amount = document.getElementById('custom-amount').value;
+  if (!amount || amount < 100) {
+    alert("Veuillez entrer un montant d'au moins 100 FCFA.");
+    return;
+  }
+  document.getElementById('etape-don-1').style.display = 'none';
+  document.getElementById('etape-don-2-saspay').style.display = 'block';
+  document.getElementById('montant-affiche').innerText = amount;
+}
 
-      const isAnon = document.getElementById('is-anonymous').checked;
-      let donorName = "Anonyme";
-      
-      if (!isAnon) {
-        donorName = document.getElementById('donor-name').value.trim();
-        if (!donorName) { 
-          alert("Veuillez entrer votre nom ou cocher 'Je préfère rester anonyme'."); 
-          return; 
-        }
-      }
+function retourEtape1() {
+  document.getElementById('etape-don-2-saspay').style.display = 'none';
+  document.getElementById('etape-don-1').style.display = 'block';
+}
 
-      const kkiapayData = "DON-GLOBAL|" + encodeURIComponent(donorName);
-      
-      // On ouvre le widget Kkiapay
-      openKkiapayWidget({ 
-        amount: amount, 
-        api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", 
-        sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, 
-        callback: "${APP_URL}/don/verifier", 
-        data: kkiapayData, 
-        theme: "#f59e0b", 
-        position: "center" 
-      });
-    }
-
-    // Écouteur pour la redirection après paiement
-    addSuccessListener(function(response) {
-      if (response && response.transactionId) { 
-        window.location.href = "/don/verifier?transaction_id=" + encodeURIComponent(response.transactionId); 
-      }
-    });
-    async function payerDonSasPay() {
+async function payerDonSasPay(e) {
   const amount = parseInt(document.getElementById('custom-amount').value);
   const phone = document.getElementById('donor-phone').value.trim();
+  const email = document.getElementById('donor-email').value.trim();
   const isAnon = document.getElementById('is-anonymous').checked;
   
   let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
 
-  if (!amount || amount < 100) { alert("Le montant minimum est de 100 FCFA."); return; }
-  if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
+  if (!email || !email.includes('@')) { alert("Veuillez entrer une adresse email valide."); return; }
   if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102)."); return; }
+  if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
+
+  const btn = e.target;
+  btn.innerText = "Traitement...";
+  btn.disabled = true;
 
   try {
     const response = await fetch('/api/paiement/saspay/initier', {
@@ -1568,7 +1547,8 @@ app.get("/soutenir", async (req, res) => {
       body: JSON.stringify({
         montant: amount,
         telephone: "+229" + phone,
-        nom: donorName 
+        nom: donorName,
+        email: email
       })
     });
     
@@ -1578,9 +1558,13 @@ app.get("/soutenir", async (req, res) => {
       window.location.href = data.checkout_url;
     } else {
       alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
+      btn.innerText = "💳 Payer maintenant";
+      btn.disabled = false;
     }
   } catch (error) {
     alert("Erreur réseau. Impossible de contacter le serveur.");
+    btn.innerText = "💳 Payer maintenant";
+    btn.disabled = false;
   }
 }
   </script>
