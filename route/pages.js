@@ -1111,53 +1111,96 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 
   // ==========================================
   // 8. PAGE DE PAIEMENT (Kkiapay)
-  // ==========================================
   router.get("/paiement/:trackingCode", async (req, res) => {
-    const proConnected = await getConnectedPro(req);
-    const trackingCode = String(req.params.trackingCode || "").trim();
-    
-    const result = await pool.query(`SELECT id, full_name, payment_status FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
-    if (!result.rows.length) return res.redirect(303, "/");
-    
-    const dossier = result.rows[0];
-    if (dossier.payment_status === 'paid') {
-      return res.send(page("Déjà payé", `<section class="card" style="text-align:center;"><h1>✅ Déjà payé</h1><p>Votre dossier est déjà réglé.</p><a href="/" class="button">Retour à l'accueil</a></section>`, proConnected));
-    }
+  const proConnected = await getConnectedPro(req);
+  const trackingCode = String(req.params.trackingCode || "").trim();
+  
+  const result = await pool.query(`SELECT id, full_name, payment_status FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
+  if (!result.rows.length) return res.redirect(303, "/");
+  
+  const dossier = result.rows[0];
+  if (dossier.payment_status === 'paid') {
+    return res.send(page("Déjà payé", `<section class="card" style="text-align:center;"><h1>✅ Déjà payé</h1><p>Votre dossier est déjà réglé.</p><a href="/" class="button">Retour à l'accueil</a></section>`, proConnected));
+  }
 
-    res.send(page("Paiement", `
-      <section class="card" style="max-width: 500px; margin: 40px auto; text-align: center;">
-        <h1>💳 Finalisez votre inscription</h1>
-        <p>Bonjour <strong>${escapeHtml(dossier.full_name)}</strong>,</p>
-        <p style="margin-bottom: 20px;">Pour valider l'étude de votre dossier, veuillez régler les frais d'inscription de <strong>1500 FCFA</strong>.</p>
-        
-        <button onclick="payer()" style="padding: 16px; background: #10b981; color: white; font-size: 18px; width: 100%; border-radius: 8px;">
-          Payer 1500 FCFA
+  res.send(page("Paiement", `
+    <section class="card" style="max-width: 500px; margin: 40px auto; text-align: center;">
+      <h1>💳 Finalisez votre inscription</h1>
+      <p>Bonjour <strong>${escapeHtml(dossier.full_name)}</strong>,</p>
+      <p style="margin-bottom: 20px;">Pour valider l'étude de votre dossier, veuillez régler les frais d'inscription de <strong>1500 FCFA</strong>.</p>
+      
+      <div style="display: flex; flex-direction: column; gap: 12px;">
+        <!-- Bouton SasPay -->
+        <button onclick="payerAvecSasPay()" id="btn-saspay" style="padding: 16px; background: #10b981; color: white; font-size: 18px; width: 100%; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;">
+          🟢 Payer avec SasPay (Mobile Money)
         </button>
         
-        <p style="font-size: 12px; color: #6b7280; margin-top: 20px;">Paiement sécurisé via Mobile Money (MTN / Moov).</p>
-      </section>
+        <!-- Bouton Kkiapay -->
+        <button onclick="payerAvecKkiapay()" id="btn-kkiapay" style="padding: 16px; background: #2563eb; color: white; font-size: 18px; width: 100%; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;">
+          🔵 Payer avec Kkiapay
+        </button>
+      </div>
       
-      <script src="https://cdn.kkiapay.me/k.js"></script>
-      <script>
-        function payer() {
-          openKkiapayWidget({ 
-            amount: 1500, 
-            api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", 
-            sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, 
-            callback: "${APP_URL}/paiement/verifier?tracking=${trackingCode}", 
-            data: "${trackingCode}" 
-          });
-        }
-        
-        addSuccessListener(function(response) {
-          if (response && response.transactionId) {
-            window.location.href = "/paiement/verifier?tracking=${trackingCode}&transaction_id=" + response.transactionId;
-          }
-        });
-      </script>
-    `, proConnected));
-  });
+      <p style="font-size: 12px; color: #6b7280; margin-top: 20px;">Paiement 100% sécurisé.</p>
+    </section>
+    
+    <script src="https://cdn.kkiapay.me/k.js"></script>
+    <script>
+      // --- LOGIQUE SASPAY ---
+      async function payerAvecSasPay() {
+        const btn = document.getElementById('btn-saspay');
+        btn.innerText = "Initialisation du paiement...";
+        btn.disabled = true;
 
+        try {
+          // On appelle la route créée dans server.js
+          const response = await fetch('/api/paiement/saspay/initier', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              montant: 1500,
+              telephone: "+22900000000", // Optionnel, SasPay redirigera vers sa page sécurisée
+              description: "Frais inscription TrouveMoi - ${trackingCode}"
+            })
+          });
+
+          const data = await response.json();
+
+          if (data.ok && data.checkout_url) {
+            // Redirection vers la page de paiement SasPay
+            window.location.href = data.checkout_url;
+          } else {
+            alert("Erreur SasPay : " + (data.error || "Impossible d'initier le paiement."));
+            btn.innerText = "🟢 Payer avec SasPay (Mobile Money)";
+            btn.disabled = false;
+          }
+        } catch (error) {
+          console.error("Erreur :", error);
+          alert("Erreur réseau. Impossible de contacter le serveur.");
+          btn.innerText = "🟢 Payer avec SasPay (Mobile Money)";
+          btn.disabled = false;
+        }
+      }
+
+      // --- LOGIQUE KKIPAY (Votre ancien code) ---
+      function payerAvecKkiapay() {
+        openKkiapayWidget({ 
+          amount: 1500, 
+          api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", 
+          sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, 
+          callback: "${APP_URL}/paiement/verifier?tracking=${trackingCode}", 
+          data: "${trackingCode}" 
+        });
+      }
+      
+      addSuccessListener(function(response) {
+        if (response && response.transactionId) {
+          window.location.href = "/paiement/verifier?tracking=${trackingCode}&transaction_id=" + response.transactionId;
+        }
+      });
+    </script>
+  `, proConnected));
+});
   router.get("/paiement/verifier", async (req, res) => {
     const trackingCode = String(req.query.tracking || "").trim();
     const transactionId = String(req.query.transaction_id || "").trim();
