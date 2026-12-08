@@ -1469,9 +1469,14 @@ app.get("/soutenir", async (req, res) => {
         <input type="text" id="donor-name" placeholder="Ex: Jean Dupont" style="text-align:center; max-width:350px; margin:0 auto; padding:12px; width:100%; border:1px solid #cbd5e0; border-radius:8px;">
       </div>
       
-      <button type="button" onclick="payerDon()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; margin-top:10px;">
-        Faire un don
-      </button>
+      <div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
+  <button type="button" onclick="payerDonSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
+    🟢 Faire un don avec SasPay
+  </button>
+  <button type="button" onclick="payerDonKkiapay()" style="width:100%; padding:15px; font-size:18px; background:#2563eb; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
+    🔵 Faire un don avec Kkiapay
+  </button>
+</div>
     </div>
     <p style="margin-top:20px;"><a href="/" style="color:#6b7280; font-size:14px;">← Retour à l'accueil</a></p>
   </section>
@@ -1484,7 +1489,7 @@ app.get("/soutenir", async (req, res) => {
       if (isAnon) document.getElementById('donor-name').value = "";
     }
 
-    function payerDon() {
+    function payerDonKkiapay() {
       // On récupère le montant depuis l'input
       const amountInput = document.getElementById('custom-amount');
       const amount = parseInt(amountInput.value);
@@ -1525,6 +1530,42 @@ app.get("/soutenir", async (req, res) => {
         window.location.href = "/don/verifier?transaction_id=" + encodeURIComponent(response.transactionId); 
       }
     });
+    async function payerDonSasPay() {
+  const amount = parseInt(document.getElementById('custom-amount').value);
+  if (!amount || amount < 100) { 
+    alert("Le montant minimum est de 100 FCFA."); 
+    return; 
+  }
+  
+  const isAnon = document.getElementById('is-anonymous').checked;
+  let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
+  if (!isAnon && !donorName) { 
+    alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); 
+    return; 
+  }
+
+  try {
+    const response = await fetch('/api/paiement/saspay/initier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        montant: amount,
+        telephone: "+22900000000", // Numéro temporaire
+        description: "Don TrouveMoi - " + donorName
+      })
+    });
+    
+    const data = await response.json();
+    if (data.ok && data.checkout_url) {
+      window.location.href = data.checkout_url;
+    } else {
+      alert("Erreur SasPay : " + (data.error || "Impossible d'initier le don."));
+    }
+  } catch (error) {
+    console.error(error);
+    alert("Erreur réseau. Impossible de contacter le serveur.");
+  }
+}
   </script>
 `;
   res.send(page("Soutenir TrouveMoi", content, proConnected));
