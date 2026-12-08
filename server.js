@@ -1533,50 +1533,35 @@ app.get("/soutenir", async (req, res) => {
       }
     });
     async function payerDonSasPay() {
-  // On récupère le montant, le nom et le téléphone tapés par le client
   const amount = parseInt(document.getElementById('custom-amount').value);
   const phone = document.getElementById('donor-phone').value.trim();
   const isAnon = document.getElementById('is-anonymous').checked;
   
-  // Si anonyme, on met "Anonyme", sinon on prend le nom écrit
   let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
 
-  // Vérifications de sécurité
-  if (!amount || amount < 100) { 
-    alert("Le montant minimum est de 100 FCFA."); 
-    return; 
-  }
-  if (!isAnon && !donorName) {
-    alert("Veuillez entrer votre nom ou cocher 'Anonyme'.");
-    return;
-  }
-  if (!phone || !/^01[0-9]{8}$/.test(phone)) {
-    alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102).");
-    return;
-  }
+  if (!amount || amount < 100) { alert("Le montant minimum est de 100 FCFA."); return; }
+  if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
+  if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102)."); return; }
 
-  // On envoie tout ça au serveur
   try {
     const response = await fetch('/api/paiement/saspay/initier', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         montant: amount,
-        telephone: "+229" + phone, // Ajoute l'indicatif du Bénin
-        nom: donorName
+        telephone: "+229" + phone,
+        nom: donorName 
       })
     });
     
     const data = await response.json();
     
-    // Si SasPay nous donne le lien, on redirige le client
     if (data.ok && data.checkout_url) {
       window.location.href = data.checkout_url;
     } else {
       alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
     }
   } catch (error) {
-    console.error(error);
     alert("Erreur réseau. Impossible de contacter le serveur.");
   }
 }
