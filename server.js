@@ -1457,13 +1457,6 @@ app.get("/soutenir", async (req, res) => {
       <label style="font-size:16px; margin-bottom:10px; display:block;">Entrez le montant de votre don (FCFA) :</label>
       <input type="number" id="custom-amount" placeholder="Ex: 500" min="100" style="text-align:center; font-size:24px; font-weight:bold; max-width:250px; margin:0 auto 15px auto; padding:15px;">
       
-      <div style="margin: 15px 0; text-align: left; max-width: 350px; margin-left: auto; margin-right: auto;">
-        <label style="display: flex; align-items: center; cursor: pointer; font-weight: 500; color: #4b5563;">
-          <input type="checkbox" id="is-anonymous" onchange="toggleNameField()" style="width: 20px; height: 20px; margin-right: 10px;">
-          Je préfère rester anonyme
-        </label>
-      </div>
-      
       <div style="margin-bottom:15px; display:flex; align-items:center; justify-content:center; gap:10px;">
   <input type="checkbox" id="is-anonymous" onchange="toggleNameField()" style="width:20px; height:20px;">
   <label for="is-anonymous" style="cursor:pointer; font-weight:500;">Je préfère rester anonyme</label>
