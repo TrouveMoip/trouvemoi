@@ -1453,32 +1453,50 @@ app.get("/soutenir", async (req, res) => {
     <h1 style="color:#f59e0b;">❤️ Soutenir TrouveMoi</h1>
     <p style="color:#4b5563; margin-bottom:30px;">Votre expérience sur TrouveMoi a été satisfaisante ? Vous avez trouvé le professionnel qu'il vous fallait ? Faites-nous un don pour soutenir la plateforme et nous aider à l'améliorer chaque jour.</p>
     
-    <div style="background:#f8fafc; padding:24px; border-radius:12px; border:1px solid #e2e8f0; margin-bottom:20px;">
-      <label style="font-size:16px; margin-bottom:10px; display:block;">Entrez le montant de votre don (FCFA) :</label>
-      <input type="number" id="custom-amount" placeholder="Ex: 500" min="100" style="text-align:center; font-size:24px; font-weight:bold; max-width:250px; margin:0 auto 15px auto; padding:15px;">
-      
-      <div style="margin-bottom:15px; display:flex; align-items:center; justify-content:center; gap:10px;">
-  <input type="checkbox" id="is-anonymous" onchange="toggleNameField()" style="width:20px; height:20px;">
-  <label for="is-anonymous" style="cursor:pointer; font-weight:500;">Je préfère rester anonyme</label>
+    <!-- ÉTAPE 1 : Le montant et le choix du paiement -->
+<div id="etape-don-1">
+  <label style="display:block; font-weight:bold; margin-bottom:5px;">Entrez le montant de votre don (FCFA) :</label>
+  <input type="number" id="custom-amount" placeholder="Ex: 500" min="100" style="width:100%; padding:12px; margin-bottom:20px; border-radius:8px; border:1px solid #ccc; text-align:center; font-size:18px;">
+
+  <div style="display:flex; flex-direction:column; gap:10px;">
+    <button type="button" onclick="afficherFormulaireSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
+      🟢 Faire un don avec SasPay
+    </button>
+    <button type="button" onclick="payerDonKkiapay()" style="width:100%; padding:15px; font-size:18px; background:#2563eb; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
+      🔵 Faire un don avec Kkiapay
+    </button>
+  </div>
 </div>
 
-<div id="name-field" style="margin-bottom:15px;">
-  <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre nom :</label>
-  <input type="text" id="donor-name" placeholder="Ex: Jean Dupont" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
-</div>
+<!-- ÉTAPE 2 : Le formulaire SasPay (qui apparaît après le clic) -->
+<div id="etape-don-2-saspay" style="display:none; background:#f8fafc; padding:24px; border-radius:12px; border:1px solid #e2e8f0; text-align:left; margin-top: 15px;">
+  <h3 style="margin-top:0; color:#10b981; text-align:center;">Informations pour SasPay</h3>
+  <p style="font-size:14px; color:#64748b; text-align:center; margin-bottom:15px;">Vous allez faire un don de <strong id="montant-affiche"></strong> FCFA.</p>
 
-<div style="margin-bottom:20px;">
-  <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre numéro de téléphone (Mobile Money) :</label>
-  <input type="tel" id="donor-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
-</div>
+  <div style="margin-bottom:15px; display:flex; align-items:center; gap:10px; justify-content:center;">
+    <input type="checkbox" id="is-anonymous" onchange="toggleNameField()" style="width:20px; height:20px;">
+    <label for="is-anonymous" style="cursor:pointer; font-weight:500;">Je préfère rester anonyme</label>
+  </div>
 
-<div style="display:flex; flex-direction:column; gap:10px; margin-top:10px;">
-  <button type="button" onclick="payerDonSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
-    🟢 Faire un don avec SasPay
-  </button>
-  <button type="button" onclick="payerDonKkiapay()" style="width:100%; padding:15px; font-size:18px; background:#2563eb; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
-    🔵 Faire un don avec Kkiapay
-  </button>
+  <div id="name-field" style="margin-bottom:15px;">
+    <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre nom :</label>
+    <input type="text" id="donor-name" placeholder="Ex: Jean Dupont" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+  </div>
+
+  <div style="margin-bottom:15px;">
+    <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre Email (obligatoire pour SasPay) :</label>
+    <input type="email" id="donor-email" placeholder="Ex: jean@gmail.com" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+  </div>
+
+  <div style="margin-bottom:20px;">
+    <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre numéro (Mobile Money) :</label>
+    <input type="tel" id="donor-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+  </div>
+
+  <div style="display:flex; gap:10px;">
+    <button type="button" onclick="retourEtape1()" style="width:30%; padding:15px; background:#e2e8f0; color:#475569; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">Annuler</button>
+    <button type="button" onclick="payerDonSasPay(event)" style="width:70%; padding:15px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">💳 Payer maintenant</button>
+  </div>
 </div>
     <p style="margin-top:20px;"><a href="/" style="color:#6b7280; font-size:14px;">← Retour à l'accueil</a></p>
   </section>
