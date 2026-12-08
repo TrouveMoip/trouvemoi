@@ -1549,10 +1549,18 @@ app.get("/soutenir", async (req, res) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        montant: amount,
-        telephone: "+22900000000", // Numéro temporaire
-        description: "Don TrouveMoi - " + donorName
-      })
+  amount: String(amount), // Doit être une chaîne
+  currency: "XOF",
+  country: "BJ",
+  description: "Don TrouveMoi - " + donorName,
+  customer: {
+    email: "client@example.com", // 👈 Champ obligatoire
+    first_name: donorName.split(' ')[0] || "Donateur", // 👈 Champ obligatoire
+    last_name: donorName.split(' ')[1] || "TrouveMoi", // 👈 Champ obligatoire
+    phone: "+2290196579102" // 👈 Champ obligatoire (avec un vrai numéro)
+  },
+  network: "mtn_bj" // "mtn_bj" pour MTN, "moov_bj" pour Moov
+})
     });
     
     const data = await response.json();
