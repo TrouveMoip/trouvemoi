@@ -1413,7 +1413,7 @@ if (!safeEqual(provided, webhookSecret)) {
       source: "webhook"
     });
 
-    return res.status(200).json({ received: true, processed: settlement.ok });
+    return res.status(200).json({ received: true, processed: settlement.ok }); 
   } catch (error) { 
     console.error("Erreur webhook Kkiapay :", error.message);
     return res.status(200).json({ received: true, error: true });
