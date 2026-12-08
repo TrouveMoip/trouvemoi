@@ -1712,7 +1712,7 @@ app.post("/suivi", async (req, res) => {
         </div>
       `;
     }
-
+ 
     res.send(page("Résultat du suivi", `
       <section class="card" style="max-width: 550px; margin: 40px auto; text-align:center;">
         <h1>Dossier de ${escapeHtml(dossier.full_name)}</h1>
