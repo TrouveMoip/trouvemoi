@@ -1341,17 +1341,18 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
     "Idempotency-Key": idempotencyKey
   },
   body: JSON.stringify({
-    amount: String(montant), 
-    currency: "XOF",
-    country: "BJ",
-    description: description || "Paiement TrouveMoi",
-    customer: {
-      email: String(email || "client@trouvemoi.bj"),
-      first_name: String(nom || "Donateur"),
-      last_name: String("TrouveMoi"),
-      phone: String(telephone) 
-    }
-  })
+  amount: String(montant),
+  currency: "XOF",
+  country: "BJ",
+  description: description || "Paiement TrouveMoi",
+  customer: {
+    email: String(email || "client@trouvemoi.bj"),
+    first_name: String(nom || "Donateur"),
+    last_name: String("TrouveMoi"),
+    phone: String(telephone)
+  },
+  network: "mtn_bj"  // <-- Le champ network doit être ici, à la racine
+})
 });
     const data = await response.json();
 
