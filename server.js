@@ -1523,7 +1523,7 @@ function retourEtape1() {
   document.getElementById('etape-don-1').style.display = 'block';
 }
 
-async function payerDonSasPay() { // On enlève le (e)
+async function payerDonSasPay() {
   const amount = parseInt(document.getElementById('custom-amount').value);
   const phone = document.getElementById('donor-phone').value.trim();
   const email = document.getElementById('donor-email').value.trim();
@@ -1535,45 +1535,38 @@ async function payerDonSasPay() { // On enlève le (e)
   if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102)."); return; }
   if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
 
-  // On cible le bouton par son ID pour être sûr de le désactiver
   const btn = document.getElementById('btn-payer-saspay');
   if (btn) { btn.innerText = "Traitement..."; btn.disabled = true; }
 
   try {
-  const response = await fetch('/api/paiement/saspay/initier', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      montant: amount,
-      telephone: "+229" + phone,
-      nom: donorName,
-      email: email
-    })
-  });
-  
-  const data = await response.json();
-  
-  // SI LE PAIEMENT EST EN ATTENTE (Push envoyé au téléphone)
-  if (data.success && data.data && data.data.status === 'PENDING') {
-    alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez consulter vos messages et entrer votre code secret Mobile Money pour valider le don.");
+    const response = await fetch('/api/paiement/saspay/initier', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        montant: amount,
+        telephone: "+229" + phone,
+        nom: donorName,
+        email: email
+      })
+    });
     
-    const btn = document.getElementById('btn-payer-saspay');
-    if (btn) { 
-      btn.innerText = "⏳ En attente de votre validation sur le téléphone..."; 
-      btn.disabled = true; 
+    const data = await response.json();
+    
+    // Si c'est un succès avec push sur le téléphone
+    if (data.success && data.data && data.data.status === 'PENDING') {
+      alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider le don.");
+      if (btn) { btn.innerText = "⏳ En attente de validation..."; }
+    } 
+    // Si une erreur est renvoyée par SasPay
+    else {
+      alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
+      if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
     }
-  } 
-  // SI UNE ERREUR SURVIENT
-  else {
-    alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
-    const btn = document.getElementById('btn-payer-saspay');
+  } catch (error) {
+    console.error("Erreur détaillée :", error);
+    alert("Erreur réseau. Impossible de contacter le serveur.");
     if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
   }
-} catch (error) {
-  console.error("Erreur détaillée :", error);
-  alert("Erreur réseau. Impossible de contacter le serveur.");
-  const btn = document.getElementById('btn-payer-saspay');
-  if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
 }
   </script>
 `;
