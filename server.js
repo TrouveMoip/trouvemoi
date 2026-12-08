@@ -1333,7 +1333,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
   const idempotencyKey = crypto.randomUUID(); 
 
   try {
-    const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/initialize/", {
+    const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
