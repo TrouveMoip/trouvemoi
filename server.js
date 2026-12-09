@@ -1590,6 +1590,10 @@ async function payerDonSasPay() {
   const email = document.getElementById('donor-email').value.trim();
   const isAnon = document.getElementById('is-anonymous').checked;
   
+  // 👈 NOUVEAU : On récupère le réseau choisi dans le menu déroulant
+  const networkElement = document.getElementById('donor-network');
+  const network = networkElement ? networkElement.value : "mtn_bj";
+
   let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
 
   if (!email || !email.includes('@')) { alert("Veuillez entrer une adresse email valide."); return; }
@@ -1607,22 +1611,23 @@ async function payerDonSasPay() {
         montant: amount,
         telephone: "+229" + phone,
         nom: donorName,
-        email: email
+        email: email,
+        network: network // 👈 NOUVEAU : On envoie le réseau au serveur
       })
     });
     
     const data = await response.json();
     
     // Si le serveur a répondu OK (le push a été envoyé)
-if (data.ok) {
-  alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.");
-  if (btn) { btn.innerText = "⏳ En attente de validation..."; }
-} 
-// Si une vraie erreur est renvoyée
-else {
-  alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
-  if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
-}
+    if (data.ok) {
+      alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.");
+      if (btn) { btn.innerText = "⏳ En attente de validation..."; }
+    } 
+    // Si une vraie erreur est renvoyée
+    else {
+      alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
+      if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
+    }
   } catch (error) {
     console.error("Erreur détaillée :", error);
     alert("Erreur réseau. Impossible de contacter le serveur.");
