@@ -1604,16 +1604,16 @@ async function payerDonSasPay() {
     
     const data = await response.json();
     
-    // Si c'est un succès avec push sur le téléphone
-    if (data.success && data.data && data.data.status === 'PENDING') {
-      alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider le don.");
-      if (btn) { btn.innerText = "⏳ En attente de validation..."; }
-    } 
-    // Si une erreur est renvoyée par SasPay
-    else {
-      alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
-      if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
-    }
+    // Si le serveur a répondu OK (le push a été envoyé)
+if (data.ok) {
+  alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.");
+  if (btn) { btn.innerText = "⏳ En attente de validation..."; }
+} 
+// Si une vraie erreur est renvoyée
+else {
+  alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
+  if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
+}
   } catch (error) {
     console.error("Erreur détaillée :", error);
     alert("Erreur réseau. Impossible de contacter le serveur.");
