@@ -969,6 +969,7 @@ img { max-width: 100%; }
               </div>
               <div id="mobile-dropdown" class="mobile-dropdown">
                 <a href="/devenir-professionnel">Devenir pro</a>
+                <a href="/billetterie">🎟️ Événements</a>
                 <a href="/mes-favoris">❤️ Favoris</a>
                 <a href="/mon-compte">Mon compte</a>
                 <a href="/mon-espace-pro">Espace pro</a>
