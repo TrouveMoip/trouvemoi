@@ -393,7 +393,7 @@ async function envoyerOTP(userPhone, userEmail, otpCode) {
   // C. Tenter SMS (Dernier recours)
   if (!messageSent && userPhone) {
     try {
-      await sendSMS(userPhone, `TrouveMoi: Code ${otpCode}`);
+    await sendSMS(userPhone, `Votre code de vérification TrouveMoi est : ${otpCode}, pour votre sécurité, ne le partagez à personne. Le code expire dans 15 minutes.`);
       console.log("✅ OTP envoyé par SMS");
       messageSent = true;
     } catch (error) {
