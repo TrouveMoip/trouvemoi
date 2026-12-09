@@ -1592,11 +1592,9 @@ async function payerDonSasPay() {
   const phone = document.getElementById('donor-phone').value.trim();
   const email = document.getElementById('donor-email').value.trim();
   const isAnon = document.getElementById('is-anonymous').checked;
-  
-  // 👈 NOUVEAU : On récupère le réseau choisi dans le menu déroulant
-  const networkElement = document.getElementById('donor-network');
-  const network = networkElement ? networkElement.value : "mtn_bj";
 
+  const networkRadio = document.querySelector('input[name="network"]:checked');
+const network = networkRadio ? networkRadio.value : "mtn_bj";
   let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
 
   if (!email || !email.includes('@')) { alert("Veuillez entrer une adresse email valide."); return; }
