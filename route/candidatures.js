@@ -412,7 +412,7 @@ btn.innerText = "..."; btn.disabled = true;
           });
           const data = await res.json();
           if (data.ok) {
-            alert("✅ Code envoyé ! Vérifiez vos SMS (ou les logs Render).");
+            alert("✅ Code envoyé ! Vérifiez vos SMS.");
             document.getElementById('otp-block').style.display = 'block';
             btn.innerText = "Renvoyer";
           } else {
