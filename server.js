@@ -1512,14 +1512,19 @@ app.get("/soutenir", async (req, res) => {
   <label style="display:block; font-weight:bold; margin-bottom:5px;">Entrez le montant de votre don (FCFA) :</label>
   <input type="number" id="custom-amount" placeholder="Ex: 500" min="100" style="width:100%; padding:12px; margin-bottom:20px; border-radius:8px; border:1px solid #ccc; text-align:center; font-size:18px;">
 
-  <div style="display:flex; flex-direction:column; gap:10px;">
-    <button type="button" onclick="afficherFormulaireSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
-      🟢 Faire un don avec SasPay
-    </button>
-    <button type="button" onclick="payerDonKkiapay()" style="width:100%; padding:15px; font-size:18px; background:#2563eb; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">
-      🔵 Faire un don avec Kkiapay
-    </button>
-  </div>
+ <div style="display:flex; flex-direction:column; gap:12px;">
+  <!-- Bouton SasPay -->
+  <button type="button" onclick="afficherFormulaireSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; transition: transform 0.2s;">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line><path d="M6 14h.01M10 14h.01"></path></svg>
+    Faire un don avec SasPay
+  </button>
+  
+  <!-- Bouton Kkiapay -->
+  <button type="button" onclick="payerDonKkiapay()" style="width:100%; padding:15px; font-size:18px; background:#2563eb; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; transition: transform 0.2s;">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line><path d="M12 15h.01"></path></svg>
+    Faire un don avec Kkiapay
+  </button>
+</div>
 </div>
 
 <!-- ÉTAPE 2 : Le formulaire SasPay (qui apparaît après le clic) -->
@@ -1547,13 +1552,32 @@ app.get("/soutenir", async (req, res) => {
     <input type="tel" id="donor-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
   </div>
 
- <div style="margin-bottom:15px;">
-  <label style="display:block; font-weight:bold; margin-bottom:5px;">Choisissez votre réseau Mobile Money :</label>
-  <select id="donor-network" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc; background:white;">
-    <option value="mtn_bj">MTN Bénin</option>
-    <option value="moov_bj">Moov Bénin</option>
-    <option value="celtiis_bj">Celtiis Bénin</option>
-  </select>
+ <div style="margin-bottom:20px;">
+  <label style="display:block; font-weight:bold; margin-bottom:10px;">Choisissez votre réseau Mobile Money :</label>
+  <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px;">
+    
+    <!-- MTN -->
+    <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:#f8fafc; display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+      <input type="radio" name="network" value="mtn_bj" checked style="display:none;" onchange="selectNetwork(this)">
+      <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/af/MTN_Logo.svg/512px-MTN_Logo.svg.png" alt="MTN" style="height:24px; margin-bottom:6px;">
+      <span style="font-size:12px; font-weight:bold; color:#f59e0b;">MTN</span>
+    </label>
+    
+    <!-- Moov -->
+    <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:white; display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+      <input type="radio" name="network" value="moov_bj" style="display:none;" onchange="selectNetwork(this)">
+      <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/86/Moov_Africa_logo.svg/512px-Moov_Africa_logo.svg.png" alt="Moov" style="height:24px; margin-bottom:6px;">
+      <span style="font-size:12px; font-weight:bold; color:#0284c7;">Moov</span>
+    </label>
+
+    <!-- Celtiis -->
+    <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:white; display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+      <input type="radio" name="network" value="celtiis_bj" style="display:none;" onchange="selectNetwork(this)">
+      <img src="https://play-lh.googleusercontent.com/9X9W4e0X4P_X5Y9g7Z2x1K4K4x1K4K4x1K4K4x1K4K4x1K4K4=w240-h480-rw" alt="Celtiis" style="height:24px; margin-bottom:6px; border-radius:50%;">
+      <span style="font-size:12px; font-weight:bold; color:#10b981;">Celtiis</span>
+    </label>
+
+  </div>
 </div>
 
   <div style="display:flex; gap:10px;">
@@ -1634,6 +1658,21 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
     alert("Erreur réseau. Impossible de contacter le serveur.");
     if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
   }
+}
+function selectNetwork(radioElement) {
+  // On remet toutes les bordures à gris par défaut
+  document.querySelectorAll('.network-card').forEach(card => {
+    card.style.borderColor = '#e2e8f0';
+    card.style.backgroundColor = 'white';
+  });
+  
+  // On colore la carte qui a été cliquée
+  const selectedCard = radioElement.closest('.network-card');
+  if (radioElement.value === 'mtn_bj') selectedCard.style.borderColor = '#f59e0b';
+  if (radioElement.value === 'moov_bj') selectedCard.style.borderColor = '#0284c7';
+  if (radioElement.value === 'celtiis_bj') selectedCard.style.borderColor = '#10b981';
+  
+  selectedCard.style.backgroundColor = '#f8fafc';
 }
 // --- FONCTION POUR LE DON VIA KKIPAY ---
 function payerDonKkiapay() {
