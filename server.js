@@ -1374,7 +1374,8 @@ app.get("/manifest.json", (req, res) => {
 
 // --- ROUTE POUR INITIER UN PAIEMENT SASPAY ---
 app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
-  const { montant, telephone, nom, email, description } = req.body;
+  // 👈 On récupère "network" envoyé par la page web
+  const { montant, telephone, nom, email, description, network } = req.body;
   
   if (!montant || !telephone) {
     return res.status(400).json({ ok: false, error: "Montant et téléphone requis." });
@@ -1401,12 +1402,14 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
           last_name: "TrouveMoi",
           phone: String(telephone) 
         },
-        network: "mtn_bj" // 👈 On remet MTN en dur pour que le push reparte
+        // 👇 C'est ici que la magie opère : on utilise le réseau choisi !
+        network: network || "mtn_bj" 
       })
     });
 
     const data = await response.json();
 
+    // Si SasPay a accepté la requête
     if (response.ok) {
       return res.json({ ok: true, status: data.data ? data.data.status : 'PENDING' });
     } else {
