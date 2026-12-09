@@ -271,7 +271,6 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
   }
 
   try {
-    // 1. On nettoie le numéro pour avoir le format 229XXXXXXXX
     let cleanPhone = String(telephone).replace(/\D/g, "");
     if (cleanPhone.startsWith("00")) cleanPhone = cleanPhone.substring(2);
     if (!cleanPhone.startsWith("229")) cleanPhone = "229" + cleanPhone;
@@ -287,17 +286,16 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
       },
       body: JSON.stringify({
         messages: [{
-          from: "2290196579102", // 👈 Votre vrai numéro WhatsApp Business
+          from: "2290196579102", 
           to: cleanPhone,
           content: {
-            // ⚠️ METTEZ ICI LE NOM EXACT DE VOTRE MODÈLE CRÉÉ SUR INFOBIP
-            templateName: "nom_de_votre_template_fr", 
+            templateName: "nom_de_votre_template_fr", // À remplacer par votre vrai nom de template
             templateData: {
               body: {
-                placeholders: [codeOtp] // 👈 Le code OTP sera inséré dans le {{1}} de votre template
+                placeholders: [codeOtp] 
               }
             },
-            language: "fr" // 👈 Langue française
+            language: "fr"
           }
         }]
       })
@@ -306,7 +304,6 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
     const data = await response.json();
     console.log("📱 WhatsApp Infobip réponse :", JSON.stringify(data));
 
-    // On vérifie si le message a été accepté (groupId 1 = PENDING)
     if (data.messages && data.messages[0] && data.messages[0].status?.groupId === 1) {
       return { success: true };
     } else {
@@ -319,7 +316,7 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
   }
 }
 
-    // --- FONCTION D'ENVOI D'EMAIL VIA INFOBIP ---
+// --- FONCTION D'ENVOI D'EMAIL VIA INFOBIP ---
 async function sendEmailInfobip(toEmail, subject, htmlContent) {
   if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
     console.error("❌ Infobip Email non configuré");
@@ -327,7 +324,7 @@ async function sendEmailInfobip(toEmail, subject, htmlContent) {
   }
 
   try {
-    const response = await fetch(`${process.env.INFOBIP_BASE_URL}/email/4/messages`, {
+    const response = await fetch(`https://${process.env.INFOBIP_BASE_URL}/email/4/messages`, {
       method: "POST",
       headers: {
         "Authorization": `App ${process.env.INFOBIP_API_KEY}`,
@@ -341,7 +338,7 @@ async function sendEmailInfobip(toEmail, subject, htmlContent) {
           content: {
             subject: subject,
             html: htmlContent,
-            text: htmlContent.replace(/<[^>]*>?/gm, '') // Convertit le HTML en texte brut au cas où
+            text: htmlContent.replace(/<[^>]*>?/gm, '')
           }
         }]
       })
@@ -349,7 +346,6 @@ async function sendEmailInfobip(toEmail, subject, htmlContent) {
 
     const data = await response.json();
     
-    // Si Infobip renvoie un code 200, c'est que l'email est parti
     if (response.ok) {
       console.log(`✅ Email envoyé à ${toEmail}`);
       return { success: true, data };
