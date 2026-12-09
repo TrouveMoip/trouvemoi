@@ -425,10 +425,47 @@ async function envoyerBienvenue(userPhone, userEmail, userName) {
     await sendSMS(userPhone, `Trouvemoi: ${textMessage}`).catch(() => console.log("❌ Échec SMS Bienvenue"));
   }
 }
+  // --- FONCTION D'ENVOI WHATSAPP (via Infobip) ---
+async function sendWhatsAppInfobip(telephone, codeOtp) {
+  if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
+    console.error("❌ Infobip WhatsApp non configuré");
+    return { error: "Configuration manquante" };
+  }
+
+  try {
+    let cleanPhone = String(telephone).replace(/\D/g, "");
+    if (cleanPhone.startsWith("00")) cleanPhone = cleanPhone.substring(2);
+    if (!cleanPhone.startsWith("229")) cleanPhone = "229" + cleanPhone;
+
+    const url = `https://${process.env.INFOBIP_BASE_URL}/whatsapp/1/message/template`;
+
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Authorization": `App ${process.env.INFOBIP_API_KEY}`,
+        "Content-Type": "application/json",
+        "Accept": "application/json"
+      },
+      body: JSON.stringify({
+        messages: [{
+          from: "2290196579102", // 👈 Votre numéro
+          to: cleanPhone,
+          content: {
+            templateName: "nom_de_votre_template_fr", // ⚠️ À remplacer par le vrai nom
+            templateData: {
+              body: {
+                placeholders: [codeOtp]
+              }
+            },
+            language: "fr"
+          }
+        }]
+      })
+    });
+
     const data = await response.json();
     console.log("📱 WhatsApp Infobip réponse :", JSON.stringify(data));
 
-    // On vérifie si le message a été accepté (groupId 1 = PENDING)
     if (data.messages && data.messages[0] && data.messages[0].status?.groupId === 1) {
       return { success: true };
     } else {
