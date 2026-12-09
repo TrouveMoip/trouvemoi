@@ -1382,18 +1382,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
 
   const idempotencyKey = crypto.randomUUID(); 
 
-  // 1. Détection automatique du réseau selon le numéro (pour Moov et Celtiis)
-  let network = "mtn_bj"; // Par défaut
-  const phoneStr = String(telephone); 
-  
-  if (phoneStr.includes("0195") || phoneStr.includes("0196") || phoneStr.includes("0194")) {
-    network = "moov_bj";
-  } else if (phoneStr.includes("0140") || phoneStr.includes("0141")) {
-    network = "celtiis_bj";
-  }
-
   try {
-    // 2. Appel à l'API SasPay
     const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
       method: "POST",
       headers: {
@@ -1407,23 +1396,19 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         country: "BJ",
         description: description || "Don TrouveMoi",
         customer: {
-          email: String(email || "client@trouvemoi.bj"), // SasPay exige un email
+          email: String(email || "client@trouvemoi.bj"),
           first_name: String(nom || "Donateur"),
           last_name: "TrouveMoi",
           phone: String(telephone) 
         },
-        network: network // 👈 On utilise le réseau détecté !
+        network: "mtn_bj" // 👈 On remet MTN en dur pour que le push reparte
       })
     });
 
     const data = await response.json();
 
-    // 3. Si SasPay a accepté d'envoyer le push
     if (response.ok) {
-      return res.json({ 
-        ok: true, 
-        status: data.data ? data.data.status : 'PENDING'
-      });
+      return res.json({ ok: true, status: data.data ? data.data.status : 'PENDING' });
     } else {
       console.error("Erreur initiation SasPay :", data);
       return res.status(400).json({ ok: false, error: data.error?.message || "Échec de l'initiation." });
