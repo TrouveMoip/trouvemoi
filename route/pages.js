@@ -1127,76 +1127,96 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     <section class="card" style="max-width: 500px; margin: 40px auto; text-align: center;">
       <h1>💳 Finalisez votre inscription</h1>
       <p>Bonjour <strong>${escapeHtml(dossier.full_name)}</strong>,</p>
-      <p style="margin-bottom: 20px;">Pour valider l'étude de votre dossier, veuillez régler les frais d'inscription de <strong>1500 FCFA</strong>.</p>
+      <p style="margin-bottom: 20px;">Frais d'inscription : <strong>1500 FCFA</strong>.</p>
       
-      <div style="display: flex; flex-direction: column; gap: 12px;">
-        <!-- Bouton SasPay -->
-        <button onclick="payerAvecSasPay()" id="btn-saspay" style="padding: 16px; background: #10b981; color: white; font-size: 18px; width: 100%; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;">
-          🟢 Payer avec SasPay (Mobile Money)
-        </button>
-        
-        <!-- Bouton Kkiapay -->
-        <button onclick="payerAvecKkiapay()" id="btn-kkiapay" style="padding: 16px; background: #2563eb; color: white; font-size: 18px; width: 100%; border-radius: 8px; font-weight: bold; border: none; cursor: pointer;">
-          🔵 Payer avec Kkiapay
-        </button>
+      <div id="etape-pay-1">
+        <div style="display:flex; flex-direction:column; gap:15px;">
+          <button type="button" onclick="afficherSasPayInscription()" style="width:100%; padding:15px; background:#ffffff; border:2px solid #10b981; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815264/logo_saspay.png" alt="SasPay" style="height:50px;">
+          </button>
+          <button type="button" onclick="payerAvecKkiapay()" style="width:100%; padding:15px; background:#ffffff; border:2px solid #2563eb; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796814649/logo_kkiapay1.png" alt="Kkiapay" style="height:50px;">
+          </button>
+        </div>
       </div>
-      
-      <p style="font-size: 12px; color: #6b7280; margin-top: 20px;">Paiement 100% sécurisé.</p>
+
+      <div id="etape-pay-2-saspay" style="display:none; background:#f8fafc; padding:20px; border-radius:12px; border:1px solid #e2e8f0; text-align:left; margin-top:15px;">
+        <div style="margin-bottom:15px;">
+          <label style="display:block; font-weight:bold; margin-bottom:5px;">Numéro Mobile Money :</label>
+          <input type="tel" id="pay-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+        </div>
+        
+        <label style="display:block; font-weight:bold; margin-bottom:10px; text-align:center;">Réseau :</label>
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px; margin-bottom:20px;">
+          <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;" onclick="selectNetwork(this)">
+            <input type="radio" name="network-pay" value="mtn_bj" checked style="display:none;">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815394/logo_MTN.png" alt="MTN" style="height:25px;">
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;" onclick="selectNetwork(this)">
+            <input type="radio" name="network-pay" value="moov_bj" style="display:none;">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815456/moov_logo.png" alt="Moov" style="height:25px;">
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;" onclick="selectNetwork(this)">
+            <input type="radio" name="network-pay" value="celtiis_bj" style="display:none;">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815332/celtis_logo.jpg" alt="Celtiis" style="height:25px;">
+          </label>
+        </div>
+
+        <div style="display:flex; gap:10px;">
+          <button type="button" onclick="retourEtapePay()" style="width:30%; padding:15px; background:#e2e8f0; color:#475569; border:none; border-radius:12px; font-weight:bold;">Annuler</button>
+          <button type="button" id="btn-payer-inscription" onclick="payerInscriptionSasPay('${trackingCode}')" style="width:70%; padding:15px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold;">💳 Payer 1500 FCFA</button>
+        </div>
+      </div>
     </section>
     
     <script src="https://cdn.kkiapay.me/k.js"></script>
     <script>
-      // --- LOGIQUE SASPAY ---
-      async function payerAvecSasPay() {
-        const btn = document.getElementById('btn-saspay');
-        btn.innerText = "Initialisation du paiement...";
-        btn.disabled = true;
+      function selectNetwork(label) {
+        document.querySelectorAll('.network-card').forEach(c => c.style.borderColor = '#e2e8f0');
+        label.style.borderColor = '#10b981';
+        label.querySelector('input').checked = true;
+      }
+      function afficherSasPayInscription() {
+        document.getElementById('etape-pay-1').style.display = 'none';
+        document.getElementById('etape-pay-2-saspay').style.display = 'block';
+      }
+      function retourEtapePay() {
+        document.getElementById('etape-pay-1').style.display = 'block';
+        document.getElementById('etape-pay-2-saspay').style.display = 'none';
+      }
+
+      async function payerInscriptionSasPay(trackingCode) {
+        const phone = document.getElementById('pay-phone').value.trim();
+        const network = document.querySelector('input[name="network-pay"]:checked').value;
+        if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Numéro invalide."); return; }
+        
+        const btn = document.getElementById('btn-payer-inscription');
+        btn.disabled = true; btn.innerText = "Envoi...";
 
         try {
-          // On appelle la route créée dans server.js
           const response = await fetch('/api/paiement/saspay/initier', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               montant: 1500,
-              telephone: "+22900000000", // Optionnel, SasPay redirigera vers sa page sécurisée
-              description: "Frais inscription TrouveMoi - ${trackingCode}"
+              telephone: "+229" + phone,
+              nom: "Professionnel",
+              email: "",
+              network: network,
+              description: "INSCRIPTION|" + trackingCode // 👈 Identifiant pour le webhook
             })
           });
-
           const data = await response.json();
-
-          if (data.ok && data.checkout_url) {
-            // Redirection vers la page de paiement SasPay
-            window.location.href = data.checkout_url;
-          } else {
-            alert("Erreur SasPay : " + (data.error || "Impossible d'initier le paiement."));
-            btn.innerText = "🟢 Payer avec SasPay (Mobile Money)";
-            btn.disabled = false;
-          }
-        } catch (error) {
-          console.error("Erreur :", error);
-          alert("Erreur réseau. Impossible de contacter le serveur.");
-          btn.innerText = "🟢 Payer avec SasPay (Mobile Money)";
-          btn.disabled = false;
-        }
+          if (data.ok) { alert("📱 Demande envoyée ! Validez sur votre téléphone."); } 
+          else { alert("Erreur : " + (data.error || "Échec.")); btn.disabled = false; btn.innerText = "💳 Payer 1500 FCFA"; }
+        } catch (e) { alert("Erreur réseau."); btn.disabled = false; btn.innerText = "💳 Payer 1500 FCFA"; }
       }
 
-      // --- LOGIQUE KKIPAY (Votre ancien code) ---
       function payerAvecKkiapay() {
-        openKkiapayWidget({ 
-          amount: 1500, 
-          api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", 
-          sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, 
-          callback: "${APP_URL}/paiement/verifier?tracking=${trackingCode}", 
-          data: "${trackingCode}" 
-        });
+        openKkiapayWidget({ amount: 1500, api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, callback: "${APP_URL}/paiement/verifier?tracking=${trackingCode}", data: "${trackingCode}" });
       }
-      
-      addSuccessListener(function(response) {
-        if (response && response.transactionId) {
-          window.location.href = "/paiement/verifier?tracking=${trackingCode}&transaction_id=" + response.transactionId;
-        }
+      addSuccessListener(function(r) {
+        if (r && r.transactionId) window.location.href = "/paiement/verifier?tracking=${trackingCode}&transaction_id=" + r.transactionId;
       });
     </script>
   `, proConnected));
