@@ -1512,17 +1512,15 @@ app.get("/soutenir", async (req, res) => {
   <label style="display:block; font-weight:bold; margin-bottom:5px;">Entrez le montant de votre don (FCFA) :</label>
   <input type="number" id="custom-amount" placeholder="Ex: 500" min="100" style="width:100%; padding:12px; margin-bottom:20px; border-radius:8px; border:1px solid #ccc; text-align:center; font-size:18px;">
 
- <div style="display:flex; flex-direction:column; gap:12px;">
+ <div style="display:flex; flex-direction:column; gap:15px;">
   <!-- Bouton SasPay -->
-  <button type="button" onclick="afficherFormulaireSasPay()" style="width:100%; padding:15px; font-size:18px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; transition: transform 0.2s;">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line><path d="M6 14h.01M10 14h.01"></path></svg>
-    Faire un don avec SasPay
+  <button type="button" id="btn-saspay-main" onclick="afficherFormulaireSasPay()" title="Payer avec SasPay" style="width:100%; padding:15px; background:#ffffff; border:2px solid #10b981; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition: all 0.2s; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
+    <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815264/logo_saspay.png" alt="SasPay" style="height:50px; object-fit:contain;">
   </button>
   
   <!-- Bouton Kkiapay -->
-  <button type="button" onclick="payerDonKkiapay()" style="width:100%; padding:15px; font-size:18px; background:#2563eb; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:10px; transition: transform 0.2s;">
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line><path d="M12 15h.01"></path></svg>
-    Faire un don avec Kkiapay
+  <button type="button" id="btn-kkiapay-main" onclick="payerDonKkiapay()" title="Payer avec Kkiapay" style="width:100%; padding:15px; background:#ffffff; border:2px solid #2563eb; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center; transition: all 0.2s; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
+    <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796814649/logo_kkiapay1.png" alt="Kkiapay" style="height:50px; object-fit:contain;">
   </button>
 </div>
 </div>
@@ -1553,33 +1551,29 @@ app.get("/soutenir", async (req, res) => {
   </div>
 
  <div style="margin-bottom:20px;">
-  <label style="display:block; font-weight:bold; margin-bottom:10px;">Choisissez votre réseau Mobile Money :</label>
+  <label style="display:block; font-weight:bold; margin-bottom:10px; text-align:center;">Choisissez votre réseau :</label>
   <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px;">
     
     <!-- MTN -->
-    <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:#f8fafc; display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+    <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height: 70px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
       <input type="radio" name="network" value="mtn_bj" checked style="display:none;" onchange="selectNetwork(this)">
-      <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/af/MTN_Logo.svg/512px-MTN_Logo.svg.png" alt="MTN" style="height:24px; margin-bottom:6px;">
-      <span style="font-size:12px; font-weight:bold; color:#f59e0b;">MTN</span>
+      <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815394/logo_MTN.png" alt="MTN" style="height:30px; object-fit:contain;">
     </label>
     
     <!-- Moov -->
-    <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:white; display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+    <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height: 70px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
       <input type="radio" name="network" value="moov_bj" style="display:none;" onchange="selectNetwork(this)">
-      <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/8/86/Moov_Africa_logo.svg/512px-Moov_Africa_logo.svg.png" alt="Moov" style="height:24px; margin-bottom:6px;">
-      <span style="font-size:12px; font-weight:bold; color:#0284c7;">Moov</span>
+      <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815456/moov_logo.png" alt="Moov" style="height:30px; object-fit:contain;">
     </label>
 
     <!-- Celtiis -->
-    <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:white; display:flex; flex-direction:column; align-items:center; justify-content:center; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+    <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:12px 5px; text-align:center; cursor:pointer; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height: 70px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
       <input type="radio" name="network" value="celtiis_bj" style="display:none;" onchange="selectNetwork(this)">
-      <img src="https://play-lh.googleusercontent.com/9X9W4e0X4P_X5Y9g7Z2x1K4K4x1K4K4x1K4K4x1K4K4x1K4K4=w240-h480-rw" alt="Celtiis" style="height:24px; margin-bottom:6px; border-radius:50%;">
-      <span style="font-size:12px; font-weight:bold; color:#10b981;">Celtiis</span>
+      <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815332/celtis_logo.jpg" alt="Celtiis" style="height:30px; object-fit:contain;">
     </label>
 
   </div>
 </div>
-
   <div style="display:flex; gap:10px;">
     <button type="button" onclick="retourEtape1()" style="width:30%; padding:15px; background:#e2e8f0; color:#475569; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">Annuler</button>
     <button type="button" onclick="payerDonSasPay(event)" style="width:70%; padding:15px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">💳 Payer maintenant</button>
