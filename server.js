@@ -33,40 +33,36 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
   try {
     const body = JSON.parse(rawBody);
     const paymentId = body.payment_id || body.transaction_reference;
+    const description = body.description || ""; // Récupère "DON|...", "INSCRIPTION|...", etc.
     
     if (!paymentId) return res.status(200).send("OK");
 
-    // 1. On vérifie que le paiement est bien réel auprès de SasPay
     const verification = await verifySasPayTransaction(paymentId);
     if (!verification.success) {
       return res.status(200).json({ received: true, verified: false });
     }
 
-    // 2. On cherche à quel dossier appartient cette transaction
-    // (SasPay renvoie la référence qu'on lui a envoyée lors de l'initiation)
-    let trackingCode = String(verification.reference || "").trim().toUpperCase();
-    
-    if (!trackingCode) return res.status(200).json({ received: true, verified: false, reason: "reference absente" });
-
-    // On cherche le professionnel dans la base de données
-    const dossierResult = await pool.query(`SELECT * FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
-    
-    if (!dossierResult.rows.length) {
-      return res.status(200).json({ received: true, verified: true, matched: false });
+    // --- LOGIQUE SELON LE TYPE ---
+    if (description.startsWith("INSCRIPTION|")) {
+      const trackingCode = description.split("|")[1];
+      const dossierResult = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
+      if (dossierResult.rows.length) {
+        await settlePayment({ dossierId: dossierResult.rows[0].id, transactionId: paymentId, amount: verification.amount, method: "saspay", source: "webhook_saspay" });
+        console.log("✅ Inscription validée via SasPay");
+      }
+    } 
+    else if (description.startsWith("DON|")) {
+      const donorName = description.split("|")[1] || "Anonyme";
+      await pool.query(`INSERT INTO global_donations (amount, donor_name, transaction_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [verification.amount, donorName, paymentId]);
+      console.log("✅ Don validé via SasPay");
     }
-    const dossier = dossierResult.rows[0];
+    else if (description.startsWith("RENOUVELLEMENT|")) {
+      const proId = description.split("|")[1];
+      await pool.query(`UPDATE professional_applications SET subscription_expires_at = NOW() + INTERVAL '30 days', last_payment_at = NOW(), subscription_status = 'active' WHERE id = $1`, [proId]);
+      console.log("✅ Renouvellement validé via SasPay");
+    }
 
-    // 3. On valide le paiement en base de données
-    const settlement = await settlePayment({
-      dossierId: dossier.id,
-      transactionId: paymentId, // L'ID de transaction SasPay
-      amount: verification.amount,
-      method: verification.method,
-      source: "webhook_saspay"
-    });
-
-    return res.status(200).json({ received: true, processed: settlement.ok });
-    
+    return res.status(200).json({ received: true, processed: true });
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
     return res.status(200).json({ received: true, error: true });
