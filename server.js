@@ -1635,6 +1635,30 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
     if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
   }
 }
+// --- FONCTION POUR LE DON VIA KKIPAY ---
+function payerDonKkiapay() {
+  const amount = parseInt(document.getElementById('custom-amount').value);
+  
+  if (!amount || amount < 100) { 
+    alert("Le montant minimum est de 100 FCFA."); 
+    return; 
+  }
+
+  const isAnon = document.getElementById('is-anonymous').checked;
+  let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
+  
+  const kkiapayData = "DON-GLOBAL|" + encodeURIComponent(donorName);
+
+  openKkiapayWidget({ 
+    amount: amount, 
+    api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", 
+    sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, 
+    callback: "${APP_URL}/don/verifier", 
+    data: kkiapayData, 
+    theme: "#2563eb", 
+    position: "center" 
+  });
+}
   </script>
 `;
   res.send(page("Soutenir TrouveMoi", content, proConnected));
