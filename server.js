@@ -287,20 +287,37 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
       },
       body: JSON.stringify({
         messages: [{
-          from: "447860088970", // ⚠️ Le numéro fourni par Infobip pour les tests
+          from: "2290196579102", // 👈 Votre vrai numéro WhatsApp Business
           to: cleanPhone,
           content: {
-            templateName: "test_whatsapp_template_en", // ⚠️ Le nom de ton template
+            // ⚠️ METTEZ ICI LE NOM EXACT DE VOTRE MODÈLE CRÉÉ SUR INFOBIP
+            templateName: "nom_de_votre_template_fr", 
             templateData: {
               body: {
-                placeholders: [codeOtp] // 👈 C'est ici qu'on met le code OTP (ou le nom du client)
+                placeholders: [codeOtp] // 👈 Le code OTP sera inséré dans le {{1}} de votre template
               }
             },
-            language: "en" // ⚠️ La langue de ton template
+            language: "fr" // 👈 Langue française
           }
         }]
       })
     });
+
+    const data = await response.json();
+    console.log("📱 WhatsApp Infobip réponse :", JSON.stringify(data));
+
+    // On vérifie si le message a été accepté (groupId 1 = PENDING)
+    if (data.messages && data.messages[0] && data.messages[0].status?.groupId === 1) {
+      return { success: true };
+    } else {
+      console.error("❌ WhatsApp erreur :", data.messages?.[0]?.status?.description);
+      return { error: true };
+    }
+  } catch (error) {
+    console.error("❌ Erreur WhatsApp Infobip :", error.message);
+    return { error: true };
+  }
+}
 
     // --- FONCTION D'ENVOI D'EMAIL VIA INFOBIP ---
 async function sendEmailInfobip(toEmail, subject, htmlContent) {
