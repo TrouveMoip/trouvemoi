@@ -1374,7 +1374,7 @@ app.get("/manifest.json", (req, res) => {
 
 // --- ROUTE POUR INITIER UN PAIEMENT SASPAY ---
 app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
-  const { montant, telephone, email, nom, description } = req.body;
+  const { montant, telephone, nom, email, description } = req.body;
   
   if (!montant || !telephone) {
     return res.status(400).json({ ok: false, error: "Montant et téléphone requis." });
@@ -1382,36 +1382,47 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
 
   const idempotencyKey = crypto.randomUUID(); 
 
+  // 1. Détection automatique du réseau selon le numéro (pour Moov et Celtiis)
+  let network = "mtn_bj"; // Par défaut
+  const phoneStr = String(telephone); 
+  
+  if (phoneStr.includes("0195") || phoneStr.includes("0196") || phoneStr.includes("0194")) {
+    network = "moov_bj";
+  } else if (phoneStr.includes("0140") || phoneStr.includes("0141")) {
+    network = "celtiis_bj";
+  }
+
   try {
+    // 2. Appel à l'API SasPay
     const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
-  method: "POST",
-  headers: {
-    "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
-    "Content-Type": "application/json",
-    "Idempotency-Key": idempotencyKey
-  },
-  body: JSON.stringify({
-  amount: String(montant),
-  currency: "XOF",
-  country: "BJ",
-  description: description || "Paiement TrouveMoi",
-  customer: {
-    email: String(email || "client@trouvemoi.bj"),
-    first_name: String(nom || "Donateur"),
-    last_name: String("TrouveMoi"),
-    phone: String(telephone)
-  },
-  network: "mtn_bj"  // <-- Le champ network doit être ici, à la racine
-})
-});
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey
+      },
+      body: JSON.stringify({
+        amount: String(montant), 
+        currency: "XOF",
+        country: "BJ",
+        description: description || "Don TrouveMoi",
+        customer: {
+          email: String(email || "client@trouvemoi.bj"), // SasPay exige un email
+          first_name: String(nom || "Donateur"),
+          last_name: "TrouveMoi",
+          phone: String(telephone) 
+        },
+        network: network // 👈 On utilise le réseau détecté !
+      })
+    });
+
     const data = await response.json();
 
-    // Si SasPay a bien accepté d'envoyer le push (même s'il n'y a pas d'URL)
-if (response.ok && data.data) {
+    // 3. Si SasPay a accepté d'envoyer le push
+    if (response.ok) {
       return res.json({ 
         ok: true, 
-        status: data.data.status || 'PENDING',
-        message: "Une demande de paiement a été envoyée sur votre téléphone." 
+        status: data.data ? data.data.status : 'PENDING'
       });
     } else {
       console.error("Erreur initiation SasPay :", data);
@@ -1423,7 +1434,6 @@ if (response.ok && data.data) {
     return res.status(500).json({ ok: false, error: "Erreur serveur." });
   }
 });
-
 app.post("/webhooks/kkiapay", express.json({ limit: "100kb" }), async (req, res) => {
   if (BYPASS_PAYMENT) return res.status(200).json({ received: true });
   try {
