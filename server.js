@@ -1370,7 +1370,7 @@ app.get("/manifest.json", (req, res) => {
 
 // --- ROUTE POUR INITIER UN PAIEMENT SASPAY ---
 app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
-  // 👈 On récupère "network" envoyé par la page web
+  // 👈 On récupère bien "description" et "network" ici
   const { montant, telephone, nom, email, description, network } = req.body;
   
   if (!montant || !telephone) {
@@ -1391,15 +1391,14 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         amount: String(montant), 
         currency: "XOF",
         country: "BJ",
-        description: description || "Don TrouveMoi",
+        description: description || "Paiement TrouveMoi", // 👈 On utilise la description reçue
         customer: {
           email: String(email || "client@trouvemoi.bj"),
           first_name: String(nom || "Donateur"),
           last_name: "TrouveMoi",
           phone: String(telephone) 
         },
-        // 👇 C'est ici que la magie opère : on utilise le réseau choisi !
-        network: network || "mtn_bj" 
+        network: network || "mtn_bj" // 👈 On utilise le réseau reçu
       })
     });
 
