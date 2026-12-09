@@ -1544,6 +1544,15 @@ app.get("/soutenir", async (req, res) => {
     <input type="tel" id="donor-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
   </div>
 
+ <div style="margin-bottom:15px;">
+  <label style="display:block; font-weight:bold; margin-bottom:5px;">Choisissez votre réseau Mobile Money :</label>
+  <select id="donor-network" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc; background:white;">
+    <option value="mtn_bj">MTN Bénin</option>
+    <option value="moov_bj">Moov Bénin</option>
+    <option value="celtiis_bj">Celtiis Bénin</option>
+  </select>
+</div>
+
   <div style="display:flex; gap:10px;">
     <button type="button" onclick="retourEtape1()" style="width:30%; padding:15px; background:#e2e8f0; color:#475569; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">Annuler</button>
     <button type="button" onclick="payerDonSasPay(event)" style="width:70%; padding:15px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">💳 Payer maintenant</button>
