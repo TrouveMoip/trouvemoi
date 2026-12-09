@@ -1627,7 +1627,8 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
         telephone: "+229" + phone,
         nom: donorName,
         email: email,
-        network: network // 👈 NOUVEAU : On envoie le réseau au serveur
+        network: network,
+        description: "DON|" + donorName
       })
     });
     
