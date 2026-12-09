@@ -961,21 +961,18 @@ img { max-width: 100%; }
               <!-- Notifications retirées -->
             </div>
             <div class="mobile-menu">
-              <div class="main-links">
-                <a href="/">Professionnels</a>
-                <a href="/emplois">Emploi</a>
-                <a href="/billetterie">🎟️ Événements</a>
-              <button class="burger-btn" aria-label="Ouvrir le menu" onclick="document.getElementById('mobile-dropdown').classList.toggle('show')">☰</button>
-              </div>
-              <div id="mobile-dropdown" class="mobile-dropdown">
-                <a href="/devenir-professionnel">Devenir pro</a>
-                <a href="/mes-favoris">❤️ Favoris</a>
-                <a href="/mon-compte">Mon compte</a>
-                <a href="/mon-espace-pro">Espace pro</a>
-                 <a href="/suivi">Suivi</a>
-                <a href="/contact">Contact</a>
-              </div>
-            </div>
+  <div class="main-links">
+    <a href="/">Professionnels</a>
+    <a href="/emplois">Emploi</a>
+    <button class="burger-btn" aria-label="Ouvrir le menu" onclick="document.getElementById('mobile-dropdown').classList.toggle('show')">☰</button>
+  </div>
+  <div id="mobile-dropdown" class="mobile-dropdown">
+    <a href="/devenir-professionnel">Devenir pro</a>
+    <a href="/billetterie">🎟️ Événements</a> 
+    <a href="/mes-favoris">❤️ Favoris</a>
+    <!-- ... -->
+  </div>
+</div>
           </nav>
         </div>
       </header>
