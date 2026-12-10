@@ -7,7 +7,7 @@ const compression = require("compression");
 const fetch = require("node-fetch"); 
 const rateLimit = require("express-rate-limit");
 const bcrypt = require("bcrypt");
-const helmet = require("helmet");
+const helmet = require("helmet"); 
 
 // --- CONFIGURATION --- 
 const app = express(); 
