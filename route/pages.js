@@ -1170,6 +1170,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     </section>
     
     <script src="https://cdn.kkiapay.me/k.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script>
       function selectNetwork(label) {
         document.querySelectorAll('.network-card').forEach(c => c.style.borderColor = '#e2e8f0');
@@ -1207,9 +1208,35 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
             })
           });
           const data = await response.json();
-          if (data.ok) { alert("📱 Demande envoyée ! Validez sur votre téléphone."); } 
-          else { alert("Erreur : " + (data.error || "Échec.")); btn.disabled = false; btn.innerText = "💳 Payer 1500 FCFA"; }
-        } catch (e) { alert("Erreur réseau."); btn.disabled = false; btn.innerText = "💳 Payer 1500 FCFA"; }
+  if (data.ok) {
+    Swal.fire({
+      icon: 'info',
+      title: 'Demande envoyée !',
+      text: '📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.',
+      confirmButtonText: 'J\'ai compris',
+      confirmButtonColor: '#10b981'
+    });
+    btn.innerText = "⏳ En attente..."; 
+  } else {
+    Swal.fire({
+      icon: 'error',
+      title: 'Oups...',
+      text: "Erreur : " + (data.error || "Échec de l'initiation."),
+      confirmButtonText: 'Réessayer',
+      confirmButtonColor: '#ef4444'
+    });
+    btn.disabled = false; btn.innerText = "💳 Payer 1500 FCFA";
+  }
+} catch (e) { 
+  Swal.fire({
+    icon: 'error',
+    title: 'Erreur réseau',
+    text: 'Impossible de contacter le serveur. Vérifiez votre connexion.',
+    confirmButtonText: 'Fermer',
+    confirmButtonColor: '#ef4444'
+  });
+  btn.disabled = false; btn.innerText = "💳 Payer 1500 FCFA"; 
+}
       }
 
       function payerAvecKkiapay() {
