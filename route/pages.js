@@ -1213,7 +1213,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       icon: 'info',
       title: 'Demande envoyée !',
       text: '📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.',
-      confirmButtonText: 'J\'ai compris',
+      confirmButtonText: 'J'ai compris',
       confirmButtonColor: '#10b981'
     });
     btn.innerText = "⏳ En attente..."; 
