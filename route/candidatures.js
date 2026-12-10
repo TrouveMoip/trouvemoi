@@ -260,10 +260,9 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
           const otp = document.getElementById('otp_code_input').value.trim();
           const waSame = document.querySelector('input[name="is_wa_same"]:checked');
 
-          if(!name || !npi || !phone) { alert("Veuillez remplir le nom, le NPI et le téléphone."); return; }
-          if(!otp) { alert("Veuillez entrer le code SMS reçu."); return; }
-          if(!waSame) { alert("Veuillez indiquer si votre numéro de téléphone est aussi votre WhatsApp."); return; }
-          
+          if(!name || !npi || !phone) { showError("Champs manquants", "Veuillez remplir le nom, le NPI et le téléphone."); return; }
+         if(!otp) { showError("Code manquant", "Veuillez entrer le code SMS reçu."); return; }
+         if(!waSame) { showError("Choix requis", "Veuillez indiquer si votre numéro de téléphone est aussi votre WhatsApp."); return; }
           if(waSame.value === 'no') {
              const waInput = document.getElementById('whatsapp_input').value.trim();
              if(!waInput || !/^01[0-9]{8}$/.test(waInput)) {
