@@ -1637,19 +1637,35 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
     
     // Si le serveur a répondu OK (le push a été envoyé)
     if (data.ok) {
-      alert("📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.");
-      if (btn) { btn.innerText = "⏳ En attente de validation..."; }
-    } 
-    // Si une vraie erreur est renvoyée
-    else {
-      alert("Erreur SasPay : " + (data.error || "Échec de l'initiation."));
-      if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
-    }
-  } catch (error) {
-    console.error("Erreur détaillée :", error);
-    alert("Erreur réseau. Impossible de contacter le serveur.");
-    if (btn) { btn.innerText = "💳 Payer maintenant"; btn.disabled = false; }
+    Swal.fire({
+      icon: 'info',
+      title: 'Demande envoyée !',
+      text: '📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.',
+      confirmButtonText: 'J\'ai compris',
+      confirmButtonColor: '#10b981'
+    });
+    if (btn) { btn.style.opacity = "0.5"; btn.disabled = true; }
+  } 
+  else {
+    Swal.fire({
+      icon: 'error',
+      title: 'Oups...',
+      text: "Erreur : " + (data.error || "Échec de l'initiation."),
+      confirmButtonText: 'Réessayer',
+      confirmButtonColor: '#ef4444'
+    });
+    if (btn) { btn.style.opacity = "1"; btn.disabled = false; }
   }
+} catch (error) {
+  Swal.fire({
+    icon: 'error',
+    title: 'Erreur réseau',
+    text: 'Impossible de contacter le serveur. Vérifiez votre connexion.',
+    confirmButtonText: 'Fermer',
+    confirmButtonColor: '#ef4444'
+  });
+  if (btn) { btn.style.opacity = "1"; btn.disabled = false; }
+}
 }
 function selectNetwork(radioElement) {
   // On remet toutes les bordures à gris par défaut
