@@ -952,12 +952,23 @@ if (!claimed.rowCount) {
         await client.query("COMMIT");
         
         return res.send(page("Succès", `
-          <section class="card" style="text-align:center; max-width: 500px; margin: 40px auto;">
-            <h1 style="color:#10b981;">🎉 Abonnement réactivé !</h1>
-            <p>Votre profil et vos agences sont visibles pour 30 jours.</p>
-            <a href="/mon-espace-pro" class="button" style="margin-top:20px;">Retour</a>
-          </section>
-        `, proConnected));
+  <script>
+    document.addEventListener("DOMContentLoaded", function() {
+      Swal.fire({
+        icon: 'success',
+        title: 'Abonnement réactivé !',
+        text: 'Votre profil et vos agences sont de nouveau visibles pour 30 jours.',
+        confirmButtonText: 'Retour à mon espace',
+        confirmButtonColor: '#10b981',
+        allowOutsideClick: false
+      }).then((result) => {
+        if (result.isConfirmed) {
+          window.location.href = '/mon-espace-pro';
+        }
+      });
+    });
+  </script>
+`, proConnected));
       }
       
       await client.query("ROLLBACK");
