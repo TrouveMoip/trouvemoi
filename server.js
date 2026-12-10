@@ -1618,8 +1618,7 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
   if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
 
   const btn = document.getElementById('btn-payer-saspay');
-  if (btn) { btn.innerText = "Traitement..."; btn.disabled = true; }
-
+if (btn) { btn.innerText = "⏳ Traitement en cours..."; btn.disabled = true; }
  try {
   const response = await fetch('/api/paiement/saspay/initier', {
     method: 'POST',
