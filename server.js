@@ -1937,6 +1937,30 @@ const adminRoutes = require('./route/admin');
 const billetterieRoutes = require('./route/billetterie');
 
 // --- BRANCHEMENT DES ROUTES ---
+app.use((req, res, next) => {
+  const MAINTENANCE_MODE = process.env.MAINTENANCE_MODE === "true";
+
+  if (MAINTENANCE_MODE) {
+    // 1. On récupère le cookie d'admin
+    const sessionToken = readCookie(req, SESSION_COOKIE); 
+    
+    // 2. On vérifie si le cookie est valide (c'est ta fonction existante)
+    const adminSession = verifySessionToken(sessionToken);
+
+    // 3. Si ce n'est pas un admin valide, on bloque
+    if (!adminSession) {
+      return res.status(503).send(`
+        <div style="text-align:center; padding: 50px; font-family: sans-serif;">
+          <h1>🚧 TrouveMoi est en maintenance</h1>
+          <p>Nous revenons dans quelques minutes.</p>
+        </div>
+      `);
+    }
+  }
+  
+  // Si c'est l'admin, ou si la maintenance est désactivée, on laisse passer
+  next();
+});
 app.use('/', pagesRoutes(pool, page, getConnectedPro, getOrCreateVisitorId, escapeHtml, renderStars, renderKycBadge, getDisplayName, APP_URL, cleanBeninPhone, takeRateLimit, verifyKkiapayTransaction, settlePayment, PAYMENT_AMOUNT, verifyOTP, QUARTIERS_BENIN, verifyRecaptcha));
 app.use('/contact', contactRoutes(pool, page, getConnectedPro, takeRateLimit, escapeHtml, sendSMS, verifyRecaptcha));
 app.use('/', candidaturesRoutes(pool, page, getConnectedPro, upload, uploadToCloudinary, takeRateLimit, BYPASS_PAYMENT, process.env.KKIAPAY_PUBLIC_KEY, process.env.KKIAPAY_SANDBOX === "true", APP_URL, escapeHtml, cleanBeninPhone, readCookie, PAYMENT_AMOUNT, METIERS_LOCAL_FIXE, METIERS_SENSIBLES, sendSMS, verifyOTP, sendPushNotification, VILLES_BENIN, QUARTIERS_BENIN));
