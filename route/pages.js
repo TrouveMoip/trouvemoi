@@ -461,7 +461,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
   // ==========================================
   router.get("/agence/:id", async (req, res) => {
     try {
-      const proConnected = await getConnectedPro(req); const id = Number(req.params.id);
+      const proConnected = await getConnectedPro(req); const id = Number(req.params.id); 
       if (!Number.isSafeInteger(id) || id < 1) return res.redirect(303, "/");
       
       const result = await pool.query(`SELECT a.*, p.full_name, p.company_name, p.phone AS parent_phone, p.whatsapp_number AS parent_wa, p.phone_public, p.kyc_verified, p.profession FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.id = $1 AND a.status = 'approved' AND (p.subscription_status IS NULL OR p.subscription_status = 'active') AND (p.subscription_expires_at IS NULL OR p.subscription_expires_at > NOW())`, [id]);
