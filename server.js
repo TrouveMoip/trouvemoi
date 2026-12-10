@@ -1166,8 +1166,8 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      "https://cdn.jsdelivr.net",
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://www.gstatic.com", "https://www.googletagmanager.com", "https://cdn.kkiapay.me", "https://www.google.com"],
+      // 👇 "https://cdn.jsdelivr.net" est bien ajouté ici
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "https://www.gstatic.com", "https://www.googletagmanager.com", "https://cdn.kkiapay.me", "https://www.google.com", "https://cdn.jsdelivr.net"], 
       scriptSrcAttr: ["'unsafe-inline'"],
       connectSrc: ["'self'", "https://*.googleapis.com", "https://*.kkiapay.me", "https://*.esmsafrica.io", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://*.analytics.google.com"],
       imgSrc: ["'self'", "data:", "https://res.cloudinary.com", "https://www.googletagmanager.com", "https://api.qrserver.com"],
