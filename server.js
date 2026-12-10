@@ -1578,6 +1578,8 @@ app.get("/soutenir", async (req, res) => {
   </section>
 
   <script src="https://cdn.kkiapay.me/k.js"></script>
+  <script src="https://cdn.kkiapay.me/k.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script>
     function toggleNameField() {
   const isAnon = document.getElementById('is-anonymous').checked;
