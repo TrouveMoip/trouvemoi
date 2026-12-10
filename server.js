@@ -1620,29 +1620,28 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
   const btn = document.getElementById('btn-payer-saspay');
   if (btn) { btn.innerText = "Traitement..."; btn.disabled = true; }
 
-  try {
-    const response = await fetch('/api/paiement/saspay/initier', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        montant: amount,
-        telephone: "+229" + phone,
-        nom: donorName,
-        email: email,
-        network: network,
-        description: "DON|" + donorName
-      })
-    });
-    
-    const data = await response.json();
-    
-    // Si le serveur a répondu OK (le push a été envoyé)
-    if (data.ok) {
+ try {
+  const response = await fetch('/api/paiement/saspay/initier', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      montant: amount,
+      telephone: "+229" + phone,
+      nom: donorName,
+      email: email,
+      network: network,
+      description: "DON|" + donorName
+    })
+  });
+  
+  const data = await response.json();
+  
+  if (data.ok) {
     Swal.fire({
       icon: 'info',
       title: 'Demande envoyée !',
-      text: '📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.',
-      confirmButtonText: 'J'ai compris',
+      text: "Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret pour valider.",
+      confirmButtonText: 'OK', // 👈 Plus d'apostrophe ici !
       confirmButtonColor: '#10b981'
     });
     if (btn) { btn.style.opacity = "0.5"; btn.disabled = true; }
@@ -1651,8 +1650,8 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
     Swal.fire({
       icon: 'error',
       title: 'Oups...',
-      text: "Erreur : " + (data.error || "Échec de l'initiation."),
-      confirmButtonText: 'Réessayer',
+      text: "Erreur : " + (data.error || "Echec de l'initiation."),
+      confirmButtonText: 'Fermer', // 👈 Plus d'apostrophe ici !
       confirmButtonColor: '#ef4444'
     });
     if (btn) { btn.style.opacity = "1"; btn.disabled = false; }
@@ -1660,8 +1659,8 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
 } catch (error) {
   Swal.fire({
     icon: 'error',
-    title: 'Erreur réseau',
-    text: 'Impossible de contacter le serveur. Vérifiez votre connexion.',
+    title: 'Erreur reseau',
+    text: "Impossible de contacter le serveur.",
     confirmButtonText: 'Fermer',
     confirmButtonColor: '#ef4444'
   });
