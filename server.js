@@ -803,6 +803,15 @@ function page(title, content, proConnected, meta = {}) {
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
       <title>${escapeHtml(pageTitle)}</title>
       <link rel="manifest" href="/manifest.json">
+      <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script>
+  function showSuccess(title, text = "") {
+    Swal.fire({ icon: 'success', title: title, text: text, confirmButtonText: 'OK', confirmButtonColor: '#10b981' });
+  }
+  function showError(title, text = "") {
+    Swal.fire({ icon: 'error', title: 'Oups...', text: text || title, confirmButtonText: 'Fermer', confirmButtonColor: '#ef4444' });
+  }
+</script>
       <script>
   (function () {
     var GA_ID = "G-6YQ5R6M4ET";
