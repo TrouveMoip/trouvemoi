@@ -26,7 +26,7 @@ const router = express.Router();
       res.send(page("Contact", `
         <section class="card" style="max-width: 600px; margin: 40px auto;">
           <h1 style="text-align:center;">Contactez-nous</h1>
-          ${success ? `<div class="alert alert-success">✅ Votre message a bien été envoyé. Nous vous répondrons rapidement.</div>` : ""}
+    ${success ? `<script>document.addEventListener("DOMContentLoaded",function(){showSuccess("Message envoyé !","Nous vous répondrons dans les plus brefs délais.");});</script>` : ""}
           ${contextHtml}
           <form action="/contact" method="POST">
             <input type="hidden" name="pro_id" value="${proId || ""}">
