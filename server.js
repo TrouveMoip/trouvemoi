@@ -1642,7 +1642,7 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
       icon: 'info',
       title: 'Demande envoyée !',
       text: '📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.',
-      confirmButtonText: 'J\'ai compris',
+      confirmButtonText: 'J'ai compris',
       confirmButtonColor: '#10b981'
     });
     if (btn) { btn.style.opacity = "0.5"; btn.disabled = true; }
