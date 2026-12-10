@@ -887,7 +887,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
           async function demanderCode() {
             const phoneInput = document.querySelector('input[name="phone"]');
             if (!phoneInput.value || !/^01[0-9]{8}$/.test(phoneInput.value)) {
-              alert("Veuillez entrer un numéro valide (ex: 01XXXXXXXX)");
+           showError("Numéro invalide", "Veuillez entrer un numéro valide (ex: 01XXXXXXXX).");
               return;
             }
            const captcha = tmCaptchaToken();
@@ -905,7 +905,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
               });
               const data = await res.json();
               if (data.ok) {
-                alert("✅ Code envoyé ! Vérifiez vos SMS.");
+             showSuccess("Code envoyé !", "Vérifiez vos SMS.");
                 btn.innerText = "Renvoyer";
               } else {
                 alert(data.error || "Erreur d'envoi.");
