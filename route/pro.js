@@ -1002,7 +1002,7 @@ router.get("/mon-espace-pro/promotions", async (req, res) => {
       <h1 style="color: #1e3a8a; text-align: center;">🔥 Lancer une Promotion</h1>
       <p style="text-align: center; color: #64748b; margin-bottom: 20px;">Mettez votre activité en avant sur la page d'accueil de TrouveMoi !</p>
       
-      <form id="form-promo" enctype="multipart/form-data">
+        <form id="form-promo" enctype="multipart/form-data">
         <label class="fancy-label">Titre de la promotion *</label>
         <input type="text" id="promo-title" required placeholder="Ex: Promo spéciale fin d'année" class="fancy-input">
         
@@ -1076,7 +1076,10 @@ router.get("/mon-espace-pro/promotions", async (req, res) => {
         radio.closest('.network-card').style.borderColor = '#10b981';
         document.getElementById('total-promo-price').innerText = Number(radio.dataset.price).toLocaleString('fr-FR') + ' FCFA';
       }
-
+      function selectPromoNetwork(radio) {
+  document.querySelectorAll('input[name="promo-network"]').forEach(r => r.closest('.network-card').style.borderColor = '#e2e8f0');
+  radio.closest('.network-card').style.borderColor = '#10b981';
+}
       function selectPromoNetwork(radio) {
         document.querySelectorAll('input[name="promo-network"]').forEach(r => r.closest('.network-card').style.borderColor = '#e2e8f0');
         radio.closest('.network-card').style.borderColor = '#10b981';
