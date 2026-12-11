@@ -961,6 +961,73 @@ img { max-width: 100%; }
           .footer-col a { display: inline-block; margin: 0 10px; }
         }
         img { max-width: 100%; height: auto; content-visibility: auto; }
+        /* --- STYLE POUR LE FOOTER ACCORDÉON --- */
+.footer-col summary {
+  cursor: pointer;
+  list-style: none; /* Enlève la flèche par défaut */
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid #1e293b;
+  margin-bottom: 10px;
+  transition: color 0.2s;
+  color: white;
+  font-size: 13px;
+  text-transform: uppercase;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+}
+
+.footer-col summary::-webkit-details-marker {
+  display: none; /* Enlève la flèche sur Safari/Chrome */
+}
+
+.footer-col summary::after {
+  content: '+'; /* Ajoute un petit + */
+  font-size: 20px;
+  font-weight: bold;
+  color: #fbbf24;
+  transition: transform 0.3s;
+}
+
+/* Quand c'est ouvert, on change le + en - */
+.footer-col[open] summary::after {
+  content: '−';
+}
+
+.footer-col summary:hover {
+  color: #fbbf24;
+}
+
+.footer-links {
+  padding-top: 10px;
+  animation: slideDown 0.3s ease-out;
+}
+
+@keyframes slideDown {
+  from { opacity: 0; transform: translateY(-10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Sur ordinateur, on force l'ouverture des menus pour faire comme avant */
+@media (min-width: 768px) {
+  .footer-col summary {
+    pointer-events: none; /* Empêche le clic sur PC */
+    cursor: default;
+    border-bottom: none;
+    margin-bottom: 0;
+    padding: 0;
+  }
+  .footer-col summary::after {
+    display: none; /* Cache le + */
+  }
+  .footer-col .footer-links {
+    display: block !important; /* Force l'affichage des liens */
+    animation: none;
+    padding-top: 0;
+  }
+}
       </style>
     </head>
     <body>
