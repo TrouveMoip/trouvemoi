@@ -981,6 +981,209 @@ if (!claimed.rowCount) {
       client.release();
     }
   });
+// --- PAGE DE CRÉATION DE PROMOTION ---
+router.get("/mon-espace-pro/promotions", async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, "/mon-espace-pro");
+  const pro = connected.pro;
 
+  // On vérifie s'il a déjà une promo active
+  const activePromo = await pool.query(`SELECT id FROM promotions WHERE pro_id = $1 AND status IN ('pending_admin', 'active')`, [pro.id]);
+  if (activePromo.rows.length > 0) {
+    return res.send(page("Promotions", `<section class="card" style="text-align:center; max-width:500px; margin:40px auto;">
+      <h1 style="color:#f59e0b;">⏳ Promotion en cours</h1>
+      <p>Vous avez déjà une promotion active ou en attente de validation. Vous pourrez en créer une nouvelle une fois celle-ci terminée.</p>
+      <a href="/mon-espace-pro" class="button">Retour à mon espace</a>
+    </section>`, pro, { title: "Promotions" }));
+  }
+
+  const content = `
+    <section class="card" style="max-width: 600px; margin: 40px auto;">
+      <h1 style="color: #1e3a8a; text-align: center;">🔥 Lancer une Promotion</h1>
+      <p style="text-align: center; color: #64748b; margin-bottom: 20px;">Mettez votre activité en avant sur la page d'accueil de TrouveMoi !</p>
+      
+      <form id="form-promo" enctype="multipart/form-data">
+        <label class="fancy-label">Titre de la promotion *</label>
+        <input type="text" id="promo-title" required placeholder="Ex: Promo spéciale fin d'année" class="fancy-input">
+        
+        <label class="fancy-label">Description de l'offre *</label>
+        <textarea id="promo-desc" required rows="3" placeholder="Expliquez ce que vous offrez..." class="fancy-input"></textarea>
+        
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 15px;">
+          <div>
+            <label class="fancy-label">Prix normal (FCFA) *</label>
+            <input type="number" id="promo-old-price" required placeholder="Ex: 10000" class="fancy-input">
+          </div>
+          <div>
+            <label class="fancy-label">Prix promo (FCFA) *</label>
+            <input type="number" id="promo-new-price" required placeholder="Ex: 7500" class="fancy-input">
+          </div>
+        </div>
+
+        <label class="fancy-label">Photos (Jusqu'à 3 - Optionnel)</label>
+        <input type="file" id="promo-photo-1" accept="image/*" class="fancy-input" style="padding:10px;">
+        <input type="file" id="promo-photo-2" accept="image/*" class="fancy-input" style="padding:10px;">
+        <input type="file" id="promo-photo-3" accept="image/*" class="fancy-input" style="padding:10px;">
+
+        <label class="fancy-label" style="margin-top:10px;">Durée de la promotion *</label>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px; margin-bottom:20px;">
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer;">
+            <input type="radio" name="promo-duration" value="3" data-price="2000" onchange="updatePromoPrice(this)" checked style="display:none;">
+            <span style="font-weight:bold; font-size:16px;">3 Jours</span><br><span style="color:#10b981; font-weight:bold;">2 000 FCFA</span>
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer;">
+            <input type="radio" name="promo-duration" value="7" data-price="3000" onchange="updatePromoPrice(this)" style="display:none;">
+            <span style="font-weight:bold; font-size:16px;">7 Jours</span><br><span style="color:#10b981; font-weight:bold;">3 000 FCFA</span>
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer;">
+            <input type="radio" name="promo-duration" value="15" data-price="5000" onchange="updatePromoPrice(this)" style="display:none;">
+            <span style="font-weight:bold; font-size:16px;">15 Jours</span><br><span style="color:#10b981; font-weight:bold;">5 000 FCFA</span>
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer;">
+            <input type="radio" name="promo-duration" value="30" data-price="8000" onchange="updatePromoPrice(this)" style="display:none;">
+            <span style="font-weight:bold; font-size:16px;">30 Jours</span><br><span style="color:#10b981; font-weight:bold;">8 000 FCFA</span>
+          </label>
+        </div>
+
+        <label class="fancy-label" style="margin-top:10px;">Réseau Mobile Money *</label>
+        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px; margin-bottom:20px;">
+          <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
+            <input type="radio" name="promo-network" value="mtn_bj" checked style="display:none;" onchange="selectPromoNetwork(this)">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815394/logo_MTN.png" alt="MTN" style="height:25px;">
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
+            <input type="radio" name="promo-network" value="moov_bj" style="display:none;" onchange="selectPromoNetwork(this)">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815456/moov_logo.png" alt="Moov" style="height:25px;">
+          </label>
+          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
+            <input type="radio" name="promo-network" value="celtiis_bj" style="display:none;" onchange="selectPromoNetwork(this)">
+            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815332/celtis_logo.jpg" alt="Celtiis" style="height:25px;">
+          </label>
+        </div>
+
+        <div style="background:#f8fafc; padding:15px; border-radius:12px; text-align:center; border:1px solid #e2e8f0; margin-bottom:20px;">
+          <p style="margin:0; color:#64748b; font-size:14px;">Total à payer pour la visibilité :</p>
+          <div style="font-size:28px; font-weight:bold; color:#10b981;" id="total-promo-price">2 000 FCFA</div>
+        </div>
+
+        <button type="button" onclick="soumettrePromo()" style="width:100%; padding:16px; font-size:18px; font-weight:bold; border-radius:12px; background:#1e3a8a; color:white;">💳 Payer et lancer la promo</button>
+      </form>
+    </section>
+    
+    <script>
+      function updatePromoPrice(radio) {
+        document.querySelectorAll('.network-card').forEach(c => c.style.borderColor = '#e2e8f0');
+        radio.closest('.network-card').style.borderColor = '#10b981';
+        document.getElementById('total-promo-price').innerText = Number(radio.dataset.price).toLocaleString('fr-FR') + ' FCFA';
+      }
+
+      function selectPromoNetwork(radio) {
+        document.querySelectorAll('input[name="promo-network"]').forEach(r => r.closest('.network-card').style.borderColor = '#e2e8f0');
+        radio.closest('.network-card').style.borderColor = '#10b981';
+      }
+
+      async function soumettrePromo() {
+        const title = document.getElementById('promo-title').value;
+        const desc = document.getElementById('promo-desc').value;
+        const oldPrice = document.getElementById('promo-old-price').value;
+        const newPrice = document.getElementById('promo-new-price').value;
+        const duration = document.querySelector('input[name="promo-duration"]:checked').value;
+        
+        if(!title || !desc || !oldPrice || !newPrice) { Swal.fire('Erreur', 'Remplissez tous les champs obligatoires.', 'error'); return; }
+        if(Number(newPrice) >= Number(oldPrice)) { Swal.fire('Erreur', 'Le prix promo doit être inférieur au prix normal.', 'error'); return; }
+
+        const btn = event.target;
+        btn.innerText = "Création en cours..."; btn.disabled = true;
+
+        try {
+          const formData = new FormData();
+          formData.append('title', title);
+          formData.append('desc', desc);
+          formData.append('oldPrice', oldPrice);
+          formData.append('newPrice', newPrice);
+          formData.append('duration', duration);
+          formData.append('network', document.querySelector('input[name="promo-network"]:checked').value);
+
+          if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
+          if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
+          if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
+
+          const res = await fetch('/mon-espace-pro/promotions/creer', {
+            method: 'POST',
+            body: formData
+          });
+          const data = await res.json();
+          if(data.ok) {
+            window.location.href = data.checkout_url; 
+          } else {
+            Swal.fire('Erreur', data.error, 'error');
+            btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
+          }
+        } catch(e) {
+          Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
+          btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
+        }
+      }
+    </script>
+  `;
+  res.send(page("Lancer une promotion", content, pro, { title: "Promotions" }));
+});
+  // --- ACTION : CRÉER LA PROMO ET PAYER ---
+router.post("/mon-espace-pro/promotions/creer", express.json(), async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.status(401).json({ ok: false, error: "Non connecté" });
+  const pro = connected.pro;
+  const { title, desc, oldPrice, newPrice, duration } = req.body;
+
+  try {
+    // 1. On enregistre la promo en BDD (statut en attente de paiement)
+    const result = await pool.query(
+      `INSERT INTO promotions (pro_id, title, description, old_price, promo_price, duration_days, status) 
+       VALUES ($1, $2, $3, $4, $5, $6, 'pending_payment') RETURNING id`,
+      [pro.id, title, desc, oldPrice, newPrice, duration]
+    );
+    const promoId = result.rows[0].id;
+
+    // 2. On calcule le prix selon la durée choisie (fixé côté serveur pour la sécurité)
+    let amount = 2000;
+    if (duration == "7") amount = 3000;
+    if (duration == "15") amount = 5000;
+    if (duration == "30") amount = 8000;
+
+    // 3. On demande le lien de paiement à SasPay
+    const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": require('crypto').randomUUID()
+      },
+      body: JSON.stringify({
+        amount: String(amount), 
+        currency: "XOF",
+        country: "BJ",
+        description: "PROMO|" + promoId, // 👈 C'est ça qui déclenchera le Webhook
+        customer: {
+          email: pro.contact_email || "client@trouvemoi.bj",
+          first_name: pro.full_name.split(' ')[0] || "Pro",
+          last_name: pro.full_name.split(' ')[1] || "TrouveMoi",
+          phone: "+229" + pro.phone.replace(/\D/g, '')
+        },
+        network: "mtn_bj" // (À adapter plus tard avec le choix du réseau)
+      })
+    });
+
+    const data = await response.json();
+    
+    if (response.ok) {
+      return res.json({ ok: true });
+    } else {
+      return res.json({ ok: false, error: data.error?.message || "Erreur SasPay" });
+    }
+  } catch (e) {
+    console.error("Erreur création promo:", e);
+    return res.json({ ok: false, error: "Erreur serveur" });
+  }
+});
   return router;
 };
