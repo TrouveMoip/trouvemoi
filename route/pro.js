@@ -147,7 +147,15 @@ router.post("/logout", async (req, res) => {
 </div>
         </div>
       </div>
-      
+      <div style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); padding: 20px; border-radius: 16px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; box-shadow: 0 10px 15px -3px rgba(245, 158, 11, 0.3);">
+  <div>
+    <h3 style="color: white; margin: 0 0 5px 0; font-size: 20px;">🔥 Boostez votre activité !</h3>
+    <p style="color: #fef3c7; margin: 0; font-size: 14px;">Lancez une promotion pour apparaître en haut de la page d'accueil.</p>
+  </div>
+  <a href="/mon-espace-pro/promotions" style="background: white; color: #d97706; padding: 12px 24px; border-radius: 10px; font-weight: bold; text-decoration: none; white-space: nowrap; font-size: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">
+    Créer une promo ➔
+  </a>
+</div>
       <div style="display:flex; gap:10px; margin-bottom:24px; flex-wrap:wrap;">
         <a class="button" href="/publier-emploi">📢 Publier une offre</a>
         <a class="button" href="/mon-espace-pro/agences" style="background: #dbeafe; color: #1e40af;">📋 Mes agences</a>
