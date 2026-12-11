@@ -61,7 +61,17 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
       await pool.query(`UPDATE professional_applications SET subscription_expires_at = NOW() + INTERVAL '30 days', last_payment_at = NOW(), subscription_status = 'active' WHERE id = $1`, [proId]);
       console.log("✅ Renouvellement validé via SasPay");
     }
-
+    else if (description.startsWith("PROMO|")) {
+  const promoId = description.split("|")[1];
+  // On active la promo (elle sera en attente de validation admin)
+  await pool.query(
+    `UPDATE promotions 
+     SET status = 'pending_admin' 
+     WHERE id = $1`,
+    [promoId]
+  );
+  console.log("✅ Promotion payée, en attente de validation Admin");
+}
     return res.status(200).json({ received: true, processed: true });
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
