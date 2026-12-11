@@ -1053,6 +1053,10 @@ router.get("/promotions", async (req, res) => {
           </label>
         </div>
 
+         <div style="margin-top: 15px; margin-bottom: 15px;">
+         <label class="fancy-label">Numéro Mobile Money (pour le paiement) *</label>
+        <input type="tel" id="promo-phone" required placeholder="Ex: 01XXXXXXXX" class="fancy-input">
+        </div>
         <label class="fancy-label" style="margin-top:10px;">Réseau Mobile Money *</label>
         <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px; margin-bottom:20px;">
           <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
