@@ -1128,9 +1128,10 @@ router.get("/promotions", async (req, res) => {
     if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
 
     const csrfToken = document.cookie.split('; ').find(row => row.startsWith('tm_pro_csrf='))?.split('=')[1];
-    if (csrfToken) formData.append('csrfToken', csrfToken);
-
-    const res = await fetch('/mon-espace-pro/promotions/creer', {
+const res = await fetch('/mon-espace-pro/promotions/creer?csrfToken=' + csrfToken, {
+  method: 'POST',
+  body: formData
+});
       method: 'POST',
       body: formData
     });
