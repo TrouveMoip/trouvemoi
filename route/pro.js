@@ -1084,20 +1084,23 @@ router.get("/promotions", async (req, res) => {
     
     <script>
       function updatePromoPrice(radio) {
-        document.querySelectorAll('.network-card').forEach(c => c.style.borderColor = '#e2e8f0');
-        radio.closest('.network-card').style.borderColor = '#10b981';
-        document.getElementById('total-promo-price').innerText = Number(radio.dataset.price).toLocaleString('fr-FR') + ' FCFA';
-      }
-      function selectPromoNetwork(radio) {
-  document.querySelectorAll('input[name="promo-network"]').forEach(r => r.closest('.network-card').style.borderColor = '#e2e8f0');
-  radio.closest('.network-card').style.borderColor = '#10b981';
+  document.querySelectorAll('.network-card').forEach(c => c.style.borderColor = '#e2e8f0');
+  if (radio.closest('.network-card')) {
+    radio.closest('.network-card').style.borderColor = '#10b981';
+  }
+  document.getElementById('total-promo-price').innerText = Number(radio.dataset.price).toLocaleString('fr-FR') + ' FCFA';
 }
-      function selectPromoNetwork(radio) {
-        document.querySelectorAll('input[name="promo-network"]').forEach(r => r.closest('.network-card').style.borderColor = '#e2e8f0');
-        radio.closest('.network-card').style.borderColor = '#10b981';
-      }
 
-      async function soumettrePromo() {
+function selectPromoNetwork(radio) {
+  document.querySelectorAll('input[name="promo-network"]').forEach(r => {
+    if (r.closest('.network-card')) r.closest('.network-card').style.borderColor = '#e2e8f0';
+  });
+  if (radio.closest('.network-card')) {
+    radio.closest('.network-card').style.borderColor = '#10b981';
+  }
+}
+
+async function soumettrePromo() {
   const title = document.getElementById('promo-title').value;
   const desc = document.getElementById('promo-desc').value;
   const oldPrice = document.getElementById('promo-old-price').value;
@@ -1110,7 +1113,7 @@ router.get("/promotions", async (req, res) => {
   if(Number(newPrice) >= Number(oldPrice)) { Swal.fire('Erreur', 'Le prix promo doit être inférieur au prix normal.', 'error'); return; }
   if(!phone || !/^01[0-9]{8}$/.test(phone)) { Swal.fire('Erreur', 'Numéro de téléphone invalide (ex: 0196579102).', 'error'); return; }
 
-  const btn = document.getElementById('btn-payer-promo'); // 👈 Assure-toi que ton bouton a bien cet ID
+  const btn = document.getElementById('btn-payer-promo');
   if(btn) { btn.innerText = "Création en cours..."; btn.disabled = true; }
 
   try {
@@ -1128,10 +1131,8 @@ router.get("/promotions", async (req, res) => {
     if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
 
     const csrfToken = document.cookie.split('; ').find(row => row.startsWith('tm_pro_csrf='))?.split('=')[1];
-const res = await fetch('/mon-espace-pro/promotions/creer?csrfToken=' + csrfToken, {
-  method: 'POST',
-  body: formData
-});
+
+    const res = await fetch('/mon-espace-pro/promotions/creer?csrfToken=' + csrfToken, {
       method: 'POST',
       body: formData
     });
@@ -1155,7 +1156,7 @@ const res = await fetch('/mon-espace-pro/promotions/creer?csrfToken=' + csrfToke
     Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
     if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
   }
-} 
+}
     </script>
   `;
   res.send(page("Lancer une promotion", content, pro, { title: "Promotions" }));
