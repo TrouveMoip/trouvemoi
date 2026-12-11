@@ -1194,7 +1194,7 @@ router.post("/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }
           email: pro.contact_email || "client@trouvemoi.bj",
           first_name: pro.full_name.split(' ')[0] || "Pro",
           last_name: pro.full_name.split(' ')[1] || "TrouveMoi",
-          phone: "+229" + pro.phone.replace(/\D/g, '')
+        phone: "+229" + phone.replace(/\D/g, '')
         },
         network: network || "mtn_bj"
       })
