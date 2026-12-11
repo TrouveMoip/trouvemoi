@@ -990,7 +990,7 @@ if (!claimed.rowCount) {
     }
   });
 // --- PAGE DE CRÉATION DE PROMOTION ---
-router.get("/mon-espace-pro/promotions", async (req, res) => {
+router.get("/promotions", async (req, res) => {
   const connected = await getConnectedPro(req);
   if (!connected) return res.redirect(303, "/mon-espace-pro");
   const pro = connected.pro;
