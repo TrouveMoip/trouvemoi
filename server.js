@@ -1018,7 +1018,7 @@ img { max-width: 100%; }
             <a href="/partenariats">Partenariats</a>
             <a href="/conditions">Conditions</a>
             <a href="/mentions-legales">Mentions légales</a>
-            <a href="/confidentialité">Confidentialité</a>
+            <a href="/confidentialite">Politique de confidentialité</a>
           </div>
           <div class="footer-col">
             <h4>Soutenir TrouveMoi</h4>
