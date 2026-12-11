@@ -1126,16 +1126,28 @@ router.get("/promotions", async (req, res) => {
   if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
   if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
 
+  // Récupération du jeton de sécurité
+const csrfToken = document.cookie.split('; ').find(row => row.startsWith('tm_pro_csrf='))?.split('=')[1];
+if (csrfToken) formData.append('csrfToken', csrfToken);
   const res = await fetch('/mon-espace-pro/promotions/creer', {
     method: 'POST',
     body: formData
   });
   const data = await res.json();
-  if(data.ok) {
-    window.location.href = data.checkout_url; 
-  } else {
-    Swal.fire('Erreur', data.error, 'error');
-    btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
+ if(data.ok) {
+  // 👈 ON MET LA BELLE POP-UP D'ATTENTE AU LIEU DE REDIRIGER
+  Swal.fire({
+    icon: 'info',
+    title: 'Demande envoyée !',
+    text: "Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider la promotion.",
+    confirmButtonText: 'OK',
+    confirmButtonColor: '#10b981'
+  });
+  btn.innerText = "⏳ En attente de validation...";
+} else {
+  Swal.fire('Erreur', data.error, 'error');
+  btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
+}
   }
 } catch(e) {
   Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
