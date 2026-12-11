@@ -367,7 +367,11 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       res.send(page("Dashboard", `
         <h1 style="text-align:center; margin-bottom:30px;">Tableau de bord</h1>
         ${menu}
-        
+        <div style="text-align: center; margin-bottom: 20px;">
+        <a href="/admin/promotions" class="button warning" style="background: #f59e0b; color: white; padding: 15px 30px; font-size: 18px; font-weight: bold; border-radius: 12px; text-decoration: none; display: inline-block; box-shadow: 0 4px 6px rgba(245, 158, 11, 0.3);">
+        🔥 Gérer les promotions en attente
+        </a>
+        </div>
         <div class="stats-grid" style="margin-top:30px; display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:15px;">
           <div class="stat-card" style="background:white; padding:20px; border-radius:12px; border-left:4px solid #10b981;">
             <div style="font-size:32px; font-weight:800; color:#0f172a;">${s.total_pros}</div>
