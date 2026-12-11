@@ -153,6 +153,41 @@ const addTextFilter = (text, columns, values) => {
       }).join("");
 
       const content = `
+        <!-- 🎊 BANDEAU DÉFILANT POUR LES ÉVÉNEMENTS -->
+<style>
+  .marquee-container {
+    background: linear-gradient(90deg, #f59e0b, #fbbf24, #f59e0b);
+    color: #1e1b0b;
+    padding: 12px 0;
+    overflow: hidden;
+    white-space: nowrap;
+    font-weight: 700;
+    font-size: 15px;
+    border-bottom: 2px solid #d97706;
+    margin-bottom: 20px;
+    border-radius: 12px;
+    box-shadow: 0 4px 10px rgba(245, 158, 11, 0.2);
+  }
+  .marquee-text {
+    display: inline-block;
+    animation: defilement 25s linear infinite;
+    padding-left: 100%;
+  }
+  .marquee-text:hover {
+    animation-play-state: paused; /* Le texte s'arrête si on passe la souris dessus */
+  }
+  @keyframes defilement {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(-100%); }
+  }
+</style>
+
+<div class="marquee-container">
+  <div class="marquee-text">
+    🎉 Vous organisez un événement (Mariage, Concert, Conférence) ? TrouveMoi vous accompagne ! Vendez vos tickets en ligne, profitez de la vérification des tickets et gérez vos invitations en toute simplicité. <a href="/contact" style="color:#1e1b0b; text-decoration:underline; font-weight:900;">Contactez-nous</a> dès maintenant pour organiser votre événement. 🎊
+  </div>
+</div>
+<!-- FIN DU BANDEAU DÉFILANT -->
         <div style="background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
   <div style="flex: 1 1 380px;">
     <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés au Bénin</div>
