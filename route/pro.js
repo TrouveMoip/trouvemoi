@@ -1098,62 +1098,63 @@ router.get("/promotions", async (req, res) => {
       }
 
       async function soumettrePromo() {
-        const title = document.getElementById('promo-title').value;
-        const desc = document.getElementById('promo-desc').value;
-        const oldPrice = document.getElementById('promo-old-price').value;
-        const newPrice = document.getElementById('promo-new-price').value;
-        const duration = document.querySelector('input[name="promo-duration"]:checked').value;
-        const phone = document.getElementById('promo-phone').value.trim();
-       if(!phone || !/^01[0-9]{8}$/.test(phone)) { Swal.fire('Erreur', 'Numéro de téléphone invalide (ex: 0196579102).', 'error'); return; }
-        
-        if(!title || !desc || !oldPrice || !newPrice) { Swal.fire('Erreur', 'Remplissez tous les champs obligatoires.', 'error'); return; }
-        if(Number(newPrice) >= Number(oldPrice)) { Swal.fire('Erreur', 'Le prix promo doit être inférieur au prix normal.', 'error'); return; }
+  const title = document.getElementById('promo-title').value;
+  const desc = document.getElementById('promo-desc').value;
+  const oldPrice = document.getElementById('promo-old-price').value;
+  const newPrice = document.getElementById('promo-new-price').value;
+  const duration = document.querySelector('input[name="promo-duration"]:checked').value;
+  const phone = document.getElementById('promo-phone').value.trim();
+  const network = document.querySelector('input[name="promo-network"]:checked').value;
+  
+  if(!title || !desc || !oldPrice || !newPrice) { Swal.fire('Erreur', 'Remplissez tous les champs obligatoires.', 'error'); return; }
+  if(Number(newPrice) >= Number(oldPrice)) { Swal.fire('Erreur', 'Le prix promo doit être inférieur au prix normal.', 'error'); return; }
+  if(!phone || !/^01[0-9]{8}$/.test(phone)) { Swal.fire('Erreur', 'Numéro de téléphone invalide (ex: 0196579102).', 'error'); return; }
 
-        const btn = event.target;
-        btn.innerText = "Création en cours..."; btn.disabled = true;
+  const btn = document.getElementById('btn-payer-promo'); // 👈 Assure-toi que ton bouton a bien cet ID
+  if(btn) { btn.innerText = "Création en cours..."; btn.disabled = true; }
 
-        try {
-  const formData = new FormData();
-  formData.append('phone', phone);
-  formData.append('title', title);
-  formData.append('desc', desc);
-  formData.append('oldPrice', oldPrice);
-  formData.append('newPrice', newPrice);
-  formData.append('duration', duration);
-  formData.append('network', document.querySelector('input[name="promo-network"]:checked').value);
+  try {
+    const formData = new FormData();
+    formData.append('title', title);
+    formData.append('desc', desc);
+    formData.append('oldPrice', oldPrice);
+    formData.append('newPrice', newPrice);
+    formData.append('duration', duration);
+    formData.append('network', network);
+    formData.append('phone', phone);
 
-  if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
-  if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
-  if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
+    if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
+    if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
+    if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
 
-  // Récupération du jeton de sécurité
-const csrfToken = document.cookie.split('; ').find(row => row.startsWith('tm_pro_csrf='))?.split('=')[1];
-if (csrfToken) formData.append('csrfToken', csrfToken);
-  const res = await fetch('/mon-espace-pro/promotions/creer', {
-    method: 'POST',
-    body: formData
-  });
-  const data = await res.json();
- if(data.ok) {
-  // 👈 ON MET LA BELLE POP-UP D'ATTENTE AU LIEU DE REDIRIGER
-  Swal.fire({
-    icon: 'info',
-    title: 'Demande envoyée !',
-    text: "Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider la promotion.",
-    confirmButtonText: 'OK',
-    confirmButtonColor: '#10b981'
-  });
-  btn.innerText = "⏳ En attente de validation...";
-} else {
-  Swal.fire('Erreur', data.error, 'error');
-  btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
-}
+    const csrfToken = document.cookie.split('; ').find(row => row.startsWith('tm_pro_csrf='))?.split('=')[1];
+    if (csrfToken) formData.append('csrfToken', csrfToken);
+
+    const res = await fetch('/mon-espace-pro/promotions/creer', {
+      method: 'POST',
+      body: formData
+    });
+    const data = await res.json();
+    
+    if(data.ok) {
+      Swal.fire({
+        icon: 'info',
+        title: 'Demande envoyée !',
+        text: "Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider la promotion.",
+        confirmButtonText: 'OK',
+        confirmButtonColor: '#10b981'
+      });
+      if(btn) btn.innerText = "⏳ En attente de validation...";
+    } else {
+      Swal.fire('Erreur', data.error || "Erreur inconnue", 'error');
+      if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
+    }
+  } catch(e) {
+    console.error("Erreur attrapée :", e);
+    Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
+    if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
   }
-} catch(e) {
-  Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
-  btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
-}
-      }
+} 
     </script>
   `;
   res.send(page("Lancer une promotion", content, pro, { title: "Promotions" }));
