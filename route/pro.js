@@ -1131,29 +1131,38 @@ router.get("/mon-espace-pro/promotions", async (req, res) => {
   `;
   res.send(page("Lancer une promotion", content, pro, { title: "Promotions" }));
 });
-  // --- ACTION : CRÉER LA PROMO ET PAYER ---
-router.post("/mon-espace-pro/promotions/creer", express.json(), async (req, res) => {
+ // --- ACTION : CRÉER LA PROMO ET PAYER ---
+router.post("/mon-espace-pro/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }, { name: "photo_2", maxCount: 1 }, { name: "photo_3", maxCount: 1 }]), async (req, res) => {
   const connected = await getConnectedPro(req);
   if (!connected) return res.status(401).json({ ok: false, error: "Non connecté" });
   const pro = connected.pro;
-  const { title, desc, oldPrice, newPrice, duration } = req.body;
+  
+  // Récupération des données (formData)
+  const { title, desc, oldPrice, newPrice, duration, network } = req.body;
+  const files = req.files || {};
 
   try {
-    // 1. On enregistre la promo en BDD (statut en attente de paiement)
+    // 1. Upload des photos sur Cloudinary
+    let p1 = null, p2 = null, p3 = null;
+    if (files.photo_1) p1 = await uploadToCloudinary(files.photo_1[0].buffer, "trouvemoi/promos", `promo_${Date.now()}_1`);
+    if (files.photo_2) p2 = await uploadToCloudinary(files.photo_2[0].buffer, "trouvemoi/promos", `promo_${Date.now()}_2`);
+    if (files.photo_3) p3 = await uploadToCloudinary(files.photo_3[0].buffer, "trouvemoi/promos", `promo_${Date.now()}_3`);
+
+    // 2. Enregistrement en BDD
     const result = await pool.query(
-      `INSERT INTO promotions (pro_id, title, description, old_price, promo_price, duration_days, status) 
-       VALUES ($1, $2, $3, $4, $5, $6, 'pending_payment') RETURNING id`,
-      [pro.id, title, desc, oldPrice, newPrice, duration]
+      `INSERT INTO promotions (pro_id, title, description, old_price, promo_price, duration_days, photo_1, photo_2, photo_3, status) 
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_payment') RETURNING id`,
+      [pro.id, title, desc, oldPrice, newPrice, duration, p1?.secure_url || null, p2?.secure_url || null, p3?.secure_url || null]
     );
     const promoId = result.rows[0].id;
 
-    // 2. On calcule le prix selon la durée choisie (fixé côté serveur pour la sécurité)
+    // 3. Calcul du prix selon la durée
     let amount = 2000;
     if (duration == "7") amount = 3000;
     if (duration == "15") amount = 5000;
     if (duration == "30") amount = 8000;
 
-    // 3. On demande le lien de paiement à SasPay
+    // 4. Appel SasPay
     const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
       method: "POST",
       headers: {
@@ -1165,14 +1174,14 @@ router.post("/mon-espace-pro/promotions/creer", express.json(), async (req, res)
         amount: String(amount), 
         currency: "XOF",
         country: "BJ",
-        description: "PROMO|" + promoId, // 👈 C'est ça qui déclenchera le Webhook
+        description: "PROMO|" + promoId, // 👈 Le webhook va lire ça
         customer: {
           email: pro.contact_email || "client@trouvemoi.bj",
           first_name: pro.full_name.split(' ')[0] || "Pro",
           last_name: pro.full_name.split(' ')[1] || "TrouveMoi",
           phone: "+229" + pro.phone.replace(/\D/g, '')
         },
-        network: "mtn_bj" // (À adapter plus tard avec le choix du réseau)
+        network: network || "mtn_bj"
       })
     });
 
