@@ -791,7 +791,8 @@ WHERE subscription_status = 'active'
       WHERE subscription_status = 'expired' 
         AND subscription_expires_at > NOW()
     `);
-
+    
+await pool.query(`UPDATE promotions SET status = 'expired' WHERE status = 'active' AND end_date < NOW()`);
     return expiredResult.rowCount || 0;
   } catch (e) {
     console.error("Erreur cleanup:", e);
