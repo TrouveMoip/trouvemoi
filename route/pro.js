@@ -1153,7 +1153,7 @@ router.post("/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }
   const pro = connected.pro;
   
   // Récupération des données (formData)
-  const { title, desc, oldPrice, newPrice, duration, network } = req.body;
+ const { title, desc, oldPrice, newPrice, duration, network, phone } = req.body;
   const files = req.files || {};
 
   try {
