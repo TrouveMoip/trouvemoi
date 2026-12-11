@@ -184,10 +184,25 @@ const addTextFilter = (text, columns, values) => {
 
 <div class="marquee-container">
   <div class="marquee-text">
-    🎉 Vous organisez un événement (Mariage, Concert, Conférence) ? TrouveMoi vous accompagne ! Vendez vos tickets en ligne, profitez de la vérification des tickets et gérez vos invitations en toute simplicité. <a href="/contact" style="color:#1e1b0b; text-decoration:underline; font-weight:900;">Contactez-nous</a> dès maintenant pour organiser votre événement. 🎊
+    Vous organisez un événement (Mariage, Concert, Conférence) ? TrouveMoi vous accompagne ! Vendez vos tickets en ligne, profitez de la vérification des tickets et gérez vos invitations en toute simplicité. <a href="/contact" style="color:#1e1b0b; text-decoration:underline; font-weight:900;">Contactez-nous</a> dès maintenant pour organiser votre événement. 
   </div>
 </div>
-<!-- FIN DU BANDEAU DÉFILANT -->
+
+<!-- 🔥 BOUTON CLIGNOTANT DES PROMOTIONS -->
+${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_date > NOW() LIMIT 1`)).rows.length > 0 ? `
+  <div style="text-align:center; margin: 30px 0;">
+    <a href="/promotions" style="display:inline-block; background:#10b981; color:white; padding:16px 40px; font-size:20px; font-weight:bold; border-radius:50px; text-decoration:none; animation: pulse-green 2s infinite; border: 2px solid #059669;">
+      🔥 VOIR LES PROMOTIONS
+    </a>
+  </div>
+  <style>
+    @keyframes pulse-green {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
+      70% { box-shadow: 0 0 0 15px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+  </style>
+` : ""}
         <div style="background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
   <div style="flex: 1 1 380px;">
     <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés au Bénin</div>
