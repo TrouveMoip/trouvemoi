@@ -1140,7 +1140,7 @@ router.get("/promotions", async (req, res) => {
   res.send(page("Lancer une promotion", content, pro, { title: "Promotions" }));
 });
  // --- ACTION : CRÉER LA PROMO ET PAYER ---
-router.post("/mon-espace-pro/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }, { name: "photo_2", maxCount: 1 }, { name: "photo_3", maxCount: 1 }]), async (req, res) => {
+router.post("/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }, { name: "photo_2", maxCount: 1 }, { name: "photo_3", maxCount: 1 }]), async (req, res) => {
   const connected = await getConnectedPro(req);
   if (!connected) return res.status(401).json({ ok: false, error: "Non connecté" });
   const pro = connected.pro;
