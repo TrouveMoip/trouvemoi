@@ -1568,6 +1568,77 @@ router.get("/abonnements/export", requireAdmin, requireSuperAdmin, async (req, r
       res.status(500).send(page("Erreur", "<h2>Erreur technique.</h2>", null));
     }
   });
+// ==========================================
+// --- GESTION DES PROMOTIONS (ADMIN) ---
+// ==========================================
 
+// 1. Afficher la liste des promos en attente
+router.get("/promotions", requireAdmin, async (req, res) => {
+  const promos = await pool.query(`
+    SELECT pr.*, pa.full_name, pa.company_name 
+    FROM promotions pr 
+    JOIN professional_applications pa ON pr.pro_id = pa.id 
+    WHERE pr.status = 'pending_admin' 
+    ORDER BY pr.created_at ASC
+  `);
+  
+  let html = `<h1>🔥 Promotions à valider</h1>`;
+  
+  if (promos.rows.length === 0) {
+    html += `<div class="alert alert-info">Aucune promotion en attente de validation pour le moment.</div>`;
+  }
+  
+  promos.rows.forEach(p => {
+    html += `
+      <div class="card" style="margin-bottom:20px; border-left: 4px solid #f59e0b;">
+        <h3 style="margin-bottom:5px;">${escapeHtml(p.title)}</h3>
+        <p style="font-size:14px; color:#64748b; margin-bottom:10px;">
+          Proposé par : <strong>${escapeHtml(p.company_name || p.full_name)}</strong>
+        </p>
+        <p style="margin-bottom:15px;">${escapeHtml(p.description)}</p>
+        
+        <div style="background:#f8fafc; padding:10px; border-radius:8px; margin-bottom:15px;">
+          <span style="text-decoration:line-through; color:#ef4444;">${p.old_price} FCFA</span> ➔ 
+          <span style="color:#10b981; font-weight:bold; font-size:18px;">${p.promo_price} FCFA</span>
+          <br><span style="font-size:13px;">Durée demandée : ${p.duration_days} jours</span>
+        </div>
+
+        ${p.photo_1 ? `<img src="${p.photo_1}" style="height:80px; border-radius:8px; margin-right:5px;">` : ''}
+        ${p.photo_2 ? `<img src="${p.photo_2}" style="height:80px; border-radius:8px; margin-right:5px;">` : ''}
+        ${p.photo_3 ? `<img src="${p.photo_3}" style="height:80px; border-radius:8px;">` : ''}
+        
+        <div style="display:flex; gap:10px; margin-top:20px;">
+          <form action="/admin/promotions/approuver" method="POST" style="flex:1;">
+            <input type="hidden" name="promo_id" value="${p.id}">
+            <button type="submit" class="success" style="width:100%;">✅ Approuver et publier</button>
+          </form>
+          <form action="/admin/promotions/rejeter" method="POST" style="flex:1;">
+            <input type="hidden" name="promo_id" value="${p.id}">
+            <button type="submit" class="danger" style="width:100%;" onclick="return confirm('Rejeter cette promotion ?');">❌ Rejeter</button>
+          </form>
+        </div>
+      </div>
+    `;
+  });
+  
+  res.send(page("Admin - Promotions", html, null));
+});
+
+// 2. Approuver (Calcule les dates de début et de fin)
+router.post("/promotions/approuver", requireAdmin, async (req, res) => {
+  const promoId = req.body.promo_id;
+  await pool.query(`
+    UPDATE promotions 
+    SET status = 'active', start_date = NOW(), end_date = NOW() + INTERVAL '1 day' * duration_days 
+    WHERE id = $1
+  `, [promoId]);
+  res.redirect(303, "/admin/promotions");
+});
+
+// 3. Rejeter
+router.post("/promotions/rejeter", requireAdmin, async (req, res) => {
+  await pool.query(`UPDATE promotions SET status = 'rejected' WHERE id = $1`, [req.body.promo_id]);
+  res.redirect(303, "/admin/promotions");
+});
   return router;
 };
