@@ -1540,6 +1540,71 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 
     res.json({ neighborhoods: quartiers });
   });
+// ==========================================
+// PAGE PUBLIQUE DES PROMOTIONS
+// ==========================================
+router.get("/promotions", async (req, res) => {
+  const proConnected = await getConnectedPro(req);
+  
+  // On récupère uniquement les promos actives qui ne sont pas encore expirées
+  const promos = await pool.query(`
+    SELECT pr.*, pa.full_name, pa.company_name, pa.city, pa.profession 
+    FROM promotions pr 
+    JOIN professional_applications pa ON pr.pro_id = pa.id 
+    WHERE pr.status = 'active' AND pr.end_date > NOW() 
+    ORDER BY pr.end_date ASC
+  `);
 
+  let cards = promos.rows.map(p => {
+    const name = p.company_name || p.full_name;
+    // Calcul du nombre de jours restants
+    const daysLeft = Math.ceil((new Date(p.end_date) - new Date()) / (1000 * 60 * 60 * 24));
+    
+    return `
+      <article class="pro-card" style="border:2px solid #10b981; position:relative; padding-top:20px;">
+        <!-- Badge de fin de promo -->
+        <div style="position:absolute; top:-12px; left:50%; transform:translateX(-50%); background:#ef4444; color:white; padding:5px 15px; border-radius:20px; font-size:12px; font-weight:bold; white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.2);">
+          ⏳ ${daysLeft} jour(s) restant(s)
+        </div>
+
+        ${p.photo_1 ? `<img src="${p.photo_1}" loading="lazy" style="width:100%; height:180px; object-fit:cover; border-radius:12px; margin-bottom:15px;">` : ''}
+        
+        <div class="pro-name" style="font-size:20px; color:#1e3a8a;">${escapeHtml(p.title)}</div>
+        <div class="pro-meta" style="font-size:13px; margin-bottom:10px;">Par <strong>${escapeHtml(name)}</strong> à ${escapeHtml(p.city)}</div>
+        
+        <p style="font-size:14px; color:#475569; margin-bottom:15px;">${escapeHtml(p.description)}</p>
+        
+        <div style="margin-top:auto; background:#f8fafc; padding:15px; border-radius:12px; text-align:center;">
+          <div style="text-decoration:line-through; color:#ef4444; font-size:15px; margin-bottom:5px;">
+            Prix normal : ${p.old_price} FCFA
+          </div>
+          <div style="color:#10b981; font-size:26px; font-weight:900;">
+            ${p.promo_price} FCFA
+          </div>
+        </div>
+        
+        <a href="/pro/${p.pro_id}" class="button success" style="margin-top:15px; width:100%;">Voir le profil du pro</a>
+      </article>
+    `;
+  }).join("");
+
+  res.send(page("Promotions", `
+    <div style="text-align:center; margin: 30px 0;">
+      <h1 style="color:#10b981; font-size:36px; margin-bottom:10px;">🔥 Les Bonnes Affaires</h1>
+      <p style="color:#64748b; font-size:16px;">Profitez des promotions exclusives de nos professionnels.</p>
+    </div>
+    
+    <div class="pros-grid">
+      ${cards || `
+        <div class="card" style="text-align:center; padding:50px 20px; grid-column: 1 / -1;">
+          <div style="font-size:40px; margin-bottom:15px;">📭</div>
+          <h3>Aucune promotion en cours</h3>
+          <p style="color:#64748b;">Revenez bientôt pour découvrir les offres de nos professionnels.</p>
+          <a href="/" class="button" style="margin-top:15px;">Retour à l'accueil</a>
+        </div>
+      `}
+    </div>
+  `, proConnected));
+});
   return router;
 };
