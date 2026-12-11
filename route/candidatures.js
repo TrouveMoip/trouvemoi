@@ -316,34 +316,50 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
       }
 
       function getLocation() {
-        const status = document.getElementById('gps-status');
-        status.innerText = "⏳ Récupération de votre position...";
+  const status = document.getElementById('gps-status');
+  status.innerText = "⏳ Récupération de votre position...";
+  
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      document.getElementById('latitude').value = position.coords.latitude;
+      document.getElementById('longitude').value = position.coords.longitude;
+      status.innerText = "✅ Position GPS enregistrée !";
+      
+      // 👇 NOUVELLE POP-UP SWEETALERT2 👇
+      Swal.fire({
+        icon: 'question',
+        title: 'Êtes-vous sur votre lieu de travail ?',
+        text: "Votre position GPS a été capturée. Êtes-vous exactement sur le lieu de votre établissement (boutique, salon, garage) ?",
+        showCancelButton: true,
+        confirmButtonText: 'Oui, je suis sur place',
+        cancelButtonText: 'Non, je le ferai plus tard',
+        confirmButtonColor: '#10b981',
+        cancelButtonColor: '#ef4444'
+      }).then((result) => {
+        const adresseInput = document.querySelector('input[name="adresse_exacte"]');
         
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            document.getElementById('latitude').value = position.coords.latitude;
-            document.getElementById('longitude').value = position.coords.longitude;
-            status.innerText = "✅ Position GPS enregistrée !";
-            
-            const isExactLocation = confirm("📍 Êtes-vous exactement sur le lieu de votre établissement ?");
-            const adresseInput = document.querySelector('input[name="adresse_exacte"]');
-            
-            if (isExactLocation) {
-              adresseInput.value = "Position GPS exacte enregistrée";
-              adresseInput.disabled = true;
-              adresseInput.style.background = "#e5e7eb";
-              adresseInput.style.cursor = "not-allowed";
-            } else {
-              adresseInput.disabled = false;
-              adresseInput.style.background = "";
-              adresseInput.style.cursor = "";
-              adresseInput.value = "";
-              adresseInput.focus();
-            }
-          },
-          () => { status.innerText = "❌ Impossible de vous localiser. Veuillez autoriser le GPS ou écrire l'adresse manuellement."; }
-        );
-      }
+        if (result.isConfirmed) {
+          // Si oui, on verrouille le champ texte et on le remplit
+          adresseInput.value = "Position GPS exacte enregistrée";
+          adresseInput.disabled = true;
+          adresseInput.style.background = "#e5e7eb";
+          adresseInput.style.cursor = "not-allowed";
+          adresseInput.required = false; 
+        } else {
+          // Si non, on laisse le champ libre pour qu'il tape son adresse
+          adresseInput.disabled = false;
+          adresseInput.style.background = "";
+          adresseInput.style.cursor = "";
+          adresseInput.value = "";
+          adresseInput.focus();
+        }
+      });
+    },
+    () => { 
+      status.innerText = "❌ Impossible de vous localiser. Veuillez autoriser le GPS ou écrire l'adresse manuellement."; 
+    }
+  );
+}
 
       const METIERS_LOCAL_FIXE = ${metiersLocalFixeJson};
       
