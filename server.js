@@ -2116,6 +2116,21 @@ async function startServer() {
         created_at TIMESTAMP DEFAULT NOW()
     )`);
 
+    // --- CRÉATION DE LA TABLE POUR LES PROMOTIONS ---
+await pool.query(`CREATE TABLE IF NOT EXISTS promotions (
+    id SERIAL PRIMARY KEY, 
+    pro_id INTEGER REFERENCES professional_applications(id) ON DELETE CASCADE, 
+    title VARCHAR(255) NOT NULL, 
+    description TEXT,
+    old_price INTEGER NOT NULL, 
+    promo_price INTEGER NOT NULL, 
+    duration_days INTEGER NOT NULL,
+    photo_1 TEXT, photo_2 TEXT, photo_3 TEXT,
+    status VARCHAR(50) DEFAULT 'pending_payment', 
+    start_date TIMESTAMP, 
+    end_date TIMESTAMP, 
+    created_at TIMESTAMP DEFAULT NOW()
+)`);
     // --- CRÉATION DE LA TABLE POUR LES DONS ---
     await pool.query(`CREATE TABLE IF NOT EXISTS global_donations (
         id SERIAL PRIMARY KEY, 
