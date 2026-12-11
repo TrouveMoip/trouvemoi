@@ -1099,33 +1099,33 @@ router.get("/mon-espace-pro/promotions", async (req, res) => {
         btn.innerText = "Création en cours..."; btn.disabled = true;
 
         try {
-          const formData = new FormData();
-          formData.append('title', title);
-          formData.append('desc', desc);
-          formData.append('oldPrice', oldPrice);
-          formData.append('newPrice', newPrice);
-          formData.append('duration', duration);
-          formData.append('network', document.querySelector('input[name="promo-network"]:checked').value);
+  const formData = new FormData();
+  formData.append('title', title);
+  formData.append('desc', desc);
+  formData.append('oldPrice', oldPrice);
+  formData.append('newPrice', newPrice);
+  formData.append('duration', duration);
+  formData.append('network', document.querySelector('input[name="promo-network"]:checked').value);
 
-          if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
-          if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
-          if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
+  if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
+  if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
+  if(document.getElementById('promo-photo-3').files[0]) formData.append('photo_3', document.getElementById('promo-photo-3').files[0]);
 
-          const res = await fetch('/mon-espace-pro/promotions/creer', {
-            method: 'POST',
-            body: formData
-          });
-          const data = await res.json();
-          if(data.ok) {
-            window.location.href = data.checkout_url; 
-          } else {
-            Swal.fire('Erreur', data.error, 'error');
-            btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
-          }
-        } catch(e) {
-          Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
-          btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
-        }
+  const res = await fetch('/mon-espace-pro/promotions/creer', {
+    method: 'POST',
+    body: formData
+  });
+  const data = await res.json();
+  if(data.ok) {
+    window.location.href = data.checkout_url; 
+  } else {
+    Swal.fire('Erreur', data.error, 'error');
+    btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
+  }
+} catch(e) {
+  Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
+  btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false;
+}
       }
     </script>
   `;
