@@ -175,6 +175,12 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
             </div>
 
             <div id="localisation-block" class="hidden">
+            <!-- ⚠️ ENCART D'AVERTISSEMENT GPS -->
+           <div style="background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #f59e0b; padding:15px; border-radius:8px; margin-bottom:15px;">
+           <p style="margin:0; color:#92400e; font-size:14px; font-weight:bold;">⚠️ IMPORTANT POUR VOTRE LOCALISATION</p>
+           <p style="margin:5px 0 0 0; color:#92400e; font-size:13px;">Pour que les clients vous trouvent facilement, <strong>vous devez être physiquement sur votre lieu de travail</strong> au moment de cliquer sur le bouton GPS.</p>
+           </div>
+
               <label class="fancy-label">Adresse exacte / Point de repère</label>
               <input name="adresse_exacte" maxlength="200" placeholder="Ex: Carrefour Ste Rita, à côté de la station Total" class="fancy-input">
               
