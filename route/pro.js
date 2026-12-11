@@ -1103,6 +1103,8 @@ router.get("/promotions", async (req, res) => {
         const oldPrice = document.getElementById('promo-old-price').value;
         const newPrice = document.getElementById('promo-new-price').value;
         const duration = document.querySelector('input[name="promo-duration"]:checked').value;
+        const phone = document.getElementById('promo-phone').value.trim();
+       if(!phone || !/^01[0-9]{8}$/.test(phone)) { Swal.fire('Erreur', 'Numéro de téléphone invalide (ex: 0196579102).', 'error'); return; }
         
         if(!title || !desc || !oldPrice || !newPrice) { Swal.fire('Erreur', 'Remplissez tous les champs obligatoires.', 'error'); return; }
         if(Number(newPrice) >= Number(oldPrice)) { Swal.fire('Erreur', 'Le prix promo doit être inférieur au prix normal.', 'error'); return; }
@@ -1112,6 +1114,7 @@ router.get("/promotions", async (req, res) => {
 
         try {
   const formData = new FormData();
+  formData.append('phone', phone);
   formData.append('title', title);
   formData.append('desc', desc);
   formData.append('oldPrice', oldPrice);
