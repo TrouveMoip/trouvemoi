@@ -285,7 +285,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         else if (sort === "distance" && hasCoords) orderBy = `(6371 * acos(LEAST(1, cos(radians(${lat})) * cos(radians(p.latitude)) * cos(radians(p.longitude) - radians(${lng})) + sin(radians(${lat})) * sin(radians(p.latitude))))) ASC NULLS LAST`;
 
         const queryValues = [...values, visitorId, limit, offset];
-        const query = `SELECT p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified, (SELECT COUNT(*) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') AS reviews_count, (SELECT COALESCE(AVG(rating), 0) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') AS avg_rating, EXISTS(SELECT 1 FROM client_favorites cf WHERE cf.pro_id = p.id AND cf.visitor_id = $${queryValues.length - 2}) AS is_favorite FROM professional_applications p ${whereClause} ORDER BY ${orderBy} LIMIT $${queryValues.length - 1} OFFSET $${queryValues.length}`;
+        const query = `SELECT p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified, EXISTS(SELECT 1 FROM promotions pr WHERE pr.pro_id = p.id AND pr.status = 'active' AND pr.end_date > NOW()) AS has_promo, (SELECT COUNT(*) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') AS reviews_count, (SELECT COALESCE(AVG(rating), 0) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') AS avg_rating, EXISTS(SELECT 1 FROM client_favorites cf WHERE cf.pro_id = p.id AND cf.visitor_id = $${queryValues.length - 2}) AS is_favorite FROM professional_applications p ${whereClause} ORDER BY ${orderBy} LIMIT $${queryValues.length - 1} OFFSET $${queryValues.length}`;
         result = await pool.query(query, queryValues);
         
         let agenceQuery = `SELECT a.id, a.name, a.address, p.company_name AS parent_name FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.status = 'approved'`;
@@ -299,7 +299,21 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
           agencesSearchHtml = `<h2 style="text-align: center; margin: 30px 0 20px 0;">🏢 Agences correspondantes</h2><div class="pros-grid" style="margin-bottom: 40px;">${agencesSearch.rows.map(ag => `<article class="pro-card" style="border-left: 4px solid #8b5cf6;"><div class="pro-name">${escapeHtml(ag.name)}</div><div class="pro-meta" style="color: #8b5cf6;">Réseau : ${escapeHtml(ag.parent_name)}</div><div class="pro-meta">📍 ${escapeHtml(ag.address)}</div><div class="pro-actions" style="margin-top:10px;"><a href="/agence/${ag.id}" class="button" style="grid-column: span 2; background:#8b5cf6; color:white;">Voir l'agence</a></div></article>`).join("")}</div>`;
         }
 
-        prosSection = `<div class="pros-grid" id="pros-grid">${result.rows.map(person => `<article class="pro-card"><div class="pro-name" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;"><span>${escapeHtml(getDisplayName(person))}</span></div><div class="pro-meta" style="color:#2563eb;">${escapeHtml(person.profession)}</div><div class="pro-meta">📍 ${escapeHtml(person.city)}</div><div class="pro-actions" style="margin-top:10px;"><a href="/pro/${person.id}" class="button" style="grid-column: span 2; background:#f3f4f6; color:#374151;">Voir le profil</a></div></article>`).join("")}</div>`;
+        prosSection = `<div class="pros-grid" id="pros-grid">${result.rows.map(person => `
+  <article class="pro-card" style="position:relative;">
+    
+    ${person.has_promo ? `<a href="/promotions" style="position:absolute; top:10px; left:10px; background:#ef4444; color:white; padding:4px 8px; border-radius:6px; font-size:11px; font-weight:bold; text-decoration:none; z-index:2; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🔥 PROMO</a>` : ""}
+    
+    <div class="pro-name" style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+      <span>${escapeHtml(getDisplayName(person))}</span>
+    </div>
+    <div class="pro-meta" style="color:#2563eb;">${escapeHtml(person.profession)}</div>
+    <div class="pro-meta">📍 ${escapeHtml(person.city)}</div>
+    <div class="pro-actions" style="margin-top:10px;">
+      <a href="/pro/${person.id}" class="button" style="grid-column: span 2; background:#f3f4f6; color:#374151;">Voir le profil</a>
+    </div>
+  </article>
+`).join("")}</div>`;
         paginationHtml = renderPagination(currentPage, totalPages, "/recherche", { profession, city, category, neighborhood, sort, ...(hasCoords ? { lat, lng } : {}) });
       }
 
