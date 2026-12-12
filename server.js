@@ -200,7 +200,13 @@ const PAYMENT_AMOUNT = 1500;
 const SESSION_COOKIE = "tm_admin_session";
 const SESSION_DURATION = 60 * 60 * 1000;
 cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET, secure: true });
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl: process.env.DATABASE_URL.includes("localhost") ? false : { rejectUnauthorized: false } });
+const pool = new Pool({ 
+  connectionString: process.env.DATABASE_URL, 
+  ssl: process.env.DATABASE_URL.includes("localhost") ? false : { rejectUnauthorized: false },
+  max: 20, // Maximum 20 connexions simultanées (idéal pour un plan de base)
+  idleTimeoutMillis: 30000, // Ferme les connexions inactives après 30 secondes
+  connectionTimeoutMillis: 5000 // Annule si la base met plus de 5 secondes à répondre
+});
 const upload = multer({ 
   storage: multer.memoryStorage(), 
   limits: { fileSize: 10 * 1024 * 1024, files: 3 },
@@ -2431,7 +2437,8 @@ await pool.query(`ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS required_docum
 
     // 4. Ajout de la colonne pour la traçabilité dans le journal
     await pool.query(`ALTER TABLE admin_logs ADD COLUMN IF NOT EXISTS admin_email VARCHAR(255)`);
-    
+    // ✅ INDEX COMPOSITE POUR LA PAGE D'ACCUEIL
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_homepage ON professional_applications(status, subscription_status, created_at DESC)`);
     console.log("✅ Base de données connectée");
     app.listen(PORT, "0.0.0.0", () => { console.log(`🚀 TrouveMoi démarré sur le port ${PORT}.`); });
   } catch (error) { console.error("❌ Erreur au démarrage :", error); process.exit(1); }
