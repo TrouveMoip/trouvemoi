@@ -188,24 +188,9 @@ const addTextFilter = (text, columns, values) => {
   </div>
 </div>
 
-<!-- 🔥 BOUTON CLIGNOTANT DES PROMOTIONS -->
-${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_date > NOW() LIMIT 1`)).rows.length > 0 ? `
-  <div style="text-align:center; margin: 30px 0;">
-    <a href="/promotions" style="display:inline-block; background:#10b981; color:white; padding:16px 40px; font-size:20px; font-weight:bold; border-radius:50px; text-decoration:none; animation: pulse-green 2s infinite; border: 2px solid #059669;">
-      🔥 VOIR LES PROMOTIONS
-    </a>
-  </div>
-  <style>
-    @keyframes pulse-green {
-      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-      70% { box-shadow: 0 0 0 15px rgba(16, 185, 129, 0); }
-      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
-    }
-  </style>
-` : ""}
         <div style="background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
   <div style="flex: 1 1 380px;">
-    <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés au Bénin</div>
+    <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés</div>
     <h1 style="font-size: 40px; color: white; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #fbbf24;">qu'il vous faut.</span></h1>
     <p style="color: #dbeafe; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
     <a href="/recherche" class="button" style="background:#16a34a; color:white; padding:16px 36px; font-size:17px; border-radius:14px; margin:0; display:inline-block;">🔍 Rechercher un professionnel</a>
