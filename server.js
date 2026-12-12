@@ -1028,6 +1028,32 @@ img { max-width: 100%; }
     padding-top: 0;
   }
 }
+/* --- BULLE PROMO CLIGNOTANTE --- */
+.promo-bubble {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 55px;
+  height: 55px;
+  background: #10b981; /* Vert */
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  text-decoration: none;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+  animation: pulse-green-bubble 2s infinite;
+  z-index: 10;
+  border: 2px solid #059669;
+}
+
+@keyframes pulse-green-bubble {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); transform: scale(1); }
+  50% { transform: scale(1.05); }
+  70% { box-shadow: 0 0 0 15px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); transform: scale(1); }
+}
       </style>
     </head>
     <body>
