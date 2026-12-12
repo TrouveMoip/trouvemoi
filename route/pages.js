@@ -98,7 +98,7 @@ const addTextFilter = (text, columns, values) => {
           COALESCE(rev.avg_rating, 0) AS avg_rating,
           COALESCE(agc.agencies_count, 0) AS agencies_count,
           EXISTS(SELECT 1 FROM client_favorites cf WHERE cf.pro_id = p.id AND cf.visitor_id = $3) AS is_favorite,
-          EXISTS(SELECT 1 FROM promotions pr WHERE pr.pro_id = p.id AND pr.status = 'active' AND pr.end_date > NOW()) AS has_promo,
+          EXISTS(SELECT 1 FROM promotions pr WHERE pr.pro_id = p.id AND pr.status = 'active' AND pr.end_date > NOW()) AS has_promo
         FROM professional_applications p
         LEFT JOIN (
           SELECT pro_id, COUNT(*) AS reviews_count, AVG(rating) AS avg_rating 
