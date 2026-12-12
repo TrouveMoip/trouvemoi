@@ -741,6 +741,37 @@ if (!claimed.rowCount) { await client.query("ROLLBACK"); return { ok: false, rea
 
 async function processNotifications(limit = 10) { return { sent: 0, total: 0 }; }
 
+// --- FONCTION DE CASCADE POUR L'EXPIRATION ---
+async function envoyerNotificationExpiration(pro) {
+  const message = `Bonjour ${pro.full_name}, votre abonnement TrouveMoi a expiré. Votre profil et vos agences sont masqués. Réglez 600 FCFA pour réactiver votre compte : https://trouvemoi.bj/mon-espace-pro`;
+  let sent = false;
+
+  // 1. Tenter WhatsApp (si le pro a un numéro WhatsApp et que la fonctionnalité est activée)
+  if (pro.whatsapp_number && process.env.WHATSAPP_NOTIF_ENABLED === "true") {
+    try {
+      // Note : Tu devras créer un template WhatsApp "expiration" plus tard. 
+      // Pour l'instant, si ce n'est pas activé, ça passe à l'email.
+      await sendWhatsAppInfobip(pro.whatsapp_number, message);
+      sent = true;
+    } catch (e) { console.log("Échec WhatsApp expiration pour", pro.full_name); }
+  }
+
+  // 2. Tenter Email (si le pro a un email)
+  if (!sent && pro.contact_email) {
+    try {
+      await sendEmailInfobip(pro.contact_email, "Votre abonnement TrouveMoi a expiré", `<p>${message}</p>`);
+      sent = true;
+    } catch (e) { console.log("Échec Email expiration pour", pro.full_name); }
+  }
+
+  // 3. Tenter SMS (en dernier recours, ou si c'est la seule option)
+  if (!sent && pro.phone) {
+    try {
+      await sendSMS(pro.phone, message);
+      sent = true;
+    } catch (e) { console.error("Échec SMS expiration pour", pro.full_name); }
+  }
+}
 // ✅ Fonction mise à jour : Nettoyage + Relance SMS automatique
 async function cleanupExpiredDossiers() {
   try {
@@ -756,7 +787,7 @@ WHERE subscription_status = 'active'
 
     // 4. On envoie un SMS aux pros qui viennent d'expirer
     const justExpired = await pool.query(`
-      SELECT id, full_name, phone FROM professional_applications 
+     SELECT id, full_name, phone, contact_email, whatsapp_number FROM professional_applications
       WHERE status = 'approved' 
         AND subscription_status = 'expired'
         AND subscription_expires_at >= NOW() - INTERVAL '1 day'
