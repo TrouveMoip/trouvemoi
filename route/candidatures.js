@@ -378,7 +378,7 @@ btn.disabled = false;
   navigator.geolocation.getCurrentPosition(
     (position) => {
       document.getElementById('latitude').value = position.coords.latitude;
-      document.getElementById('longitude').value = position.coords.longitude;
+      document.getElementById('longitude').value = position.coords.longitude; 
       status.innerText = "✅ Position GPS enregistrée !";
       
       // 👇 NOUVELLE POP-UP SWEETALERT2 👇
