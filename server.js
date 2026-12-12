@@ -1294,6 +1294,19 @@ document.querySelectorAll('input[data-suggest]').forEach(function(inp){
   window.addEventListener('scroll',hide,{passive:true});
 });
 </script>
+<script>
+  // ✅ SCRIPT POUR FORCER L'OUVERTURE DU FOOTER SUR PC
+  function handleFooterAccordion() {
+    const footerDetails = document.querySelectorAll('details.footer-col');
+    if (window.innerWidth >= 768) {
+      footerDetails.forEach(details => details.setAttribute('open', ''));
+    } else {
+      footerDetails.forEach(details => details.removeAttribute('open'));
+    }
+  }
+  document.addEventListener("DOMContentLoaded", handleFooterAccordion);
+  window.addEventListener('resize', handleFooterAccordion);
+</script>
     </body>
     </html>
   `;
