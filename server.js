@@ -76,7 +76,7 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
     return res.status(200).json({ received: true, error: true });
-  }
+  } 
 });
 const PORT = process.env.PORT || 3000;
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
