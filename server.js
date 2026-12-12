@@ -1384,80 +1384,64 @@ app.get("/captcha.js", (req, res) => {
 `);
 });
 // 1. Route pour ENVOYER le code (WhatsApp > Email > SMS)
-app.post("/api/send-otp", express.json(), async (req, res) => {
-  const phone = cleanBeninPhone(req.body.phone);
-  const email = req.body.email; // <-- NOUVEAU : On récupère l'email (même s'il est optionnel)
-
-  if (!phone) {
-    return res.status(400).json({
-      ok: false,
-      error: "Numéro invalide (01XXXXXXXX)"
-    });
-  }
-
-  if (!(await verifyRecaptcha(req.body.recaptcha, req.ip))) {
-    return res.status(400).json({
-      ok: false,
-      error: "Vérification anti-robot échouée. Cochez la case et réessayez."
-    });
-  }
-
-  const ipKey = `otp_ip:${req.ip || 'unknown'}`;
-  if (!(await takeRateLimit(ipKey, 5, 15 * 60 * 1000))) {
-    return res.status(429).json({
-      ok: false,
-      error: "Trop de demandes de SMS depuis votre réseau. Patientez 15 minutes."
-    });
-  }
-
-  if (!(await takeRateLimit(`otp:send:${phone}`, 1, 60 * 1000))) {
-    return res.status(429).json({
-      ok: false,
-      error: "Patientez 1 minute avant de redemander."
-    });
-  }
+// --- ROUTE POUR VÉRIFIER LES DOUBLONS (NPI ET TELEPHONE) ---
+app.post("/api/check-doublon", express.json(), async (req, res) => {
+  const { npi, phone } = req.body;
+  
+  if (!npi || !phone) return res.json({ ok: true });
 
   try {
-    const code = crypto.randomInt(100000, 999999).toString();
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-    await pool.query(
-      `INSERT INTO otp_codes (phone, code, expires_at) VALUES ($1, $2, $3)
-      ON CONFLICT (phone)
-      DO UPDATE SET
-        code = $2,
-        expires_at = $3,
-        used_at = NULL`,
-      [phone, code, expiresAt]
+    // On cherche si le NPI OU le téléphone existe déjà
+    const result = await pool.query(
+      `SELECT tracking_code, status, payment_status FROM professional_applications WHERE npi = $1 OR phone = $2 LIMIT 1`, 
+      [npi, phone]
     );
 
-    // --- MODIFICATION ICI ---
-    // On utilise notre nouvelle fonction envoyerOTP (qui gère la cascade WhatsApp -> Email -> SMS)
-    const otpEnvoye = await envoyerOTP(phone, email, code);
+    // S'il n'y a aucun dossier, tout est bon
+    if (result.rows.length === 0) {
+      return res.json({ ok: true }); 
+    }
 
-    // Si la fonction a échoué sur les 3 canaux
-    if (!otpEnvoye) {
-      await pool.query(
-        `DELETE FROM otp_codes WHERE phone = $1`,
-        [phone]
-      );
+    const dossier = result.rows[0];
 
-      return res.status(502).json({
-        ok: false,
-        error: "Impossible d'envoyer le code (problème technique)."
+    // Cas 1 : Dossier non payé (Abandon)
+    if (dossier.status === 'payment_pending' || dossier.payment_status === 'unpaid') {
+      return res.json({ 
+        ok: false, 
+        code: 'UNPAID', 
+        message: "Vous avez déjà commencé une inscription avec ce NPI ou ce numéro. Votre dossier attend le paiement.",
+        trackingCode: dossier.tracking_code
       });
     }
 
-    return res.json({
-      ok: true,
-      message: "Code envoyé avec succès."
+    // Cas 2 : Compte déjà actif
+    if (dossier.status === 'approved') {
+      return res.json({ 
+        ok: false, 
+        code: 'APPROVED', 
+        message: "Ce NPI ou ce numéro est déjà associé à un compte professionnel actif. Veuillez vous connecter à votre Espace Pro.",
+      });
+    }
+
+    // Cas 3 : Dossier rejeté
+    if (dossier.status === 'rejected') {
+      return res.json({ 
+        ok: false, 
+        code: 'REJECTED', 
+        message: "Un dossier avec ce NPI ou ce numéro a été rejeté. Veuillez utiliser la page 'Suivi' pour corriger votre dossier." 
+      });
+    }
+
+    // Autres cas (en cours d'examen)
+    return res.json({ 
+      ok: false, 
+      code: 'PENDING', 
+      message: "Un dossier avec ces informations est déjà en cours d'examen par notre équipe." 
     });
+
   } catch (e) {
-    console.error("Erreur génération OTP:", e.message);
-    return res.status(500).json({
-      ok: false,
-      error: "Erreur lors de l'envoi du code."
-    });
+    console.error("Erreur check-doublon:", e);
+    res.status(500).json({ ok: false, message: "Erreur serveur" });
   }
 });
 // 2. Route pour VÉRIFIER le code
