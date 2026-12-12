@@ -98,6 +98,7 @@ const addTextFilter = (text, columns, values) => {
           COALESCE(rev.avg_rating, 0) AS avg_rating,
           COALESCE(agc.agencies_count, 0) AS agencies_count,
           EXISTS(SELECT 1 FROM client_favorites cf WHERE cf.pro_id = p.id AND cf.visitor_id = $3) AS is_favorite
+          EXISTS(SELECT 1 FROM promotions pr WHERE pr.pro_id = p.id AND pr.status = 'active' AND pr.end_date > NOW()) AS has_promo,
         FROM professional_applications p
         LEFT JOIN (
           SELECT pro_id, COUNT(*) AS reviews_count, AVG(rating) AS avg_rating 
@@ -134,9 +135,10 @@ const addTextFilter = (text, columns, values) => {
         const waNumber = /^\d{8,10}$/.test(rawWa) ? "229" + rawWa : null;
 
         let actionButtons = person.phone_public && cleanPhone ? `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#e0e7ff; color:#1e3a8a;">📞 Appeler</a>${waNumber ? `<a href="https://wa.me/${waNumber}?text=${waInfoText(person, person.city + (person.neighborhood ? "/" + person.neighborhood : ""))}" target="_blank" class="button whatsapp">💬 WhatsApp</a>` : ""}` : `<a href="/contact?pro=${person.id}" class="button" style="background:#e0e7ff; color:#1e3a8a; grid-column: span 2;">📩 Contacter</a>`;
-
+        const promoBadge = person.has_promo ? `<a href="/promotions" style="position:absolute; top:10px; left:10px; background:#ef4444; color:white; padding:4px 8px; border-radius:6px; font-size:11px; font-weight:bold; text-decoration:none; z-index:2; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🔥 PROMO</a>` : "";
         return `
           <article class="pro-card" style="border-left: 4px solid ${borderColor}; position:relative;">
+           ${promoBadge}
             <div class="favorite-btn ${person.is_favorite ? 'active' : ''}" onclick="toggleFav(event, ${person.id})" style="position:absolute; top:12px; right:12px; cursor:pointer;">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="${person.is_favorite ? '#ef4444' : 'none'}" stroke="${person.is_favorite ? '#ef4444' : '#6b7280'}" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
             </div>
