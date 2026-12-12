@@ -744,22 +744,6 @@ async function processNotifications(limit = 10) { return { sent: 0, total: 0 }; 
 // ✅ Fonction mise à jour : Nettoyage + Relance SMS automatique
 async function cleanupExpiredDossiers() {
   try {
-    // 1. On récupère les pros dont l'abonnement expire dans 5 jours (pour les relancer)
-    const soonExpiring = await pool.query(`
-      SELECT id, full_name, phone FROM professional_applications 
-      WHERE status = 'approved' 
-        AND subscription_status = 'active'
-        AND subscription_expires_at IS NOT NULL 
-        AND subscription_expires_at <= NOW() + INTERVAL '5 days'
-        AND subscription_expires_at > NOW()
-    `);
-
-    // 2. On envoie un SMS de rappel (5 jours avant)
-    for (const pro of soonExpiring.rows) {
-      const message = `Bonjour ${pro.full_name}, votre abonnement TrouveMoi expire dans 5 jours. Pensez à régler vos 600 FCFA pour rester visible sur la plateforme.`;
-      try { await sendSMS(pro.phone, message); } catch(e) { console.error("Erreur SMS rappel:", e); }
-    }
-
     // 3. On passe en "expired" les abonnements déjà échus
     const expiredResult = await pool.query(`
       UPDATE professional_applications 
