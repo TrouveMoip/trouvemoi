@@ -258,7 +258,7 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
         }
       }
       
-      function nextStep(step) {
+      async function nextStep(step) {
         if (step === 1) {
           const name = document.getElementById('input_full_name').value.trim();
           const npi = document.getElementById('input_npi').value.trim();
@@ -275,7 +275,63 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
                alert("Veuillez entrer un numéro WhatsApp valide (ex: 01XXXXXXXX)."); return;
              }
           }
+      
+      // 👇 NOUVELLE VÉRIFICATION DES DOUBLONS 👇
+const btn = document.querySelector('button[onclick="nextStep(1)"]');
+const originalText = btn.innerHTML;
+btn.innerHTML = "⏳ Vérification...";
+btn.disabled = true;
+
+try {
+  const checkRes = await fetch('/api/check-doublon', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ npi: npi, phone: phone })
+  });
+  const checkData = await checkRes.json();
+
+  if (!checkData.ok) {
+    // S'il y a un doublon, on affiche la pop-up
+    if (checkData.code === 'UNPAID') {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Dossier en attente',
+        text: checkData.message,
+        showCancelButton: true,
+        confirmButtonText: 'Payer maintenant',
+        cancelButtonText: 'Plus tard',
+        confirmButtonColor: '#10b981'
+      }).then((result) => {
+        if (result.isConfirmed) {
+          window.location.href = '/paiement/' + checkData.trackingCode;
         }
+      });
+    } else {
+      Swal.fire({
+        icon: 'error',
+        title: 'Inscription impossible',
+        text: checkData.message,
+        confirmButtonColor: '#ef4444'
+      });
+    }
+    
+    // On arrête la progression (on ne passe pas à l'étape 2)
+    btn.innerHTML = originalText;
+    btn.disabled = false;
+    return; 
+  }
+} catch (e) {
+  console.error("Erreur vérification doublon:", e);
+  Swal.fire('Erreur réseau', 'Impossible de vérifier vos informations. Veuillez réessayer.', 'error');
+  btn.innerHTML = originalText;
+  btn.disabled = false;
+  return;
+}
+
+// Si c'est bon, on restaure le bouton (il va passer à l'étape 2)
+btn.innerHTML = originalText;
+btn.disabled = false;
+// 👆 FIN DE LA VÉRIFICATION DES DOUBLONS 👆 
         if (step === 2) {
           const city = document.getElementById('city').value;
           const prof = document.getElementById('profession').value.trim();
