@@ -1384,7 +1384,56 @@ app.get("/captcha.js", (req, res) => {
 `);
 });
 // 1. Route pour ENVOYER le code (WhatsApp > Email > SMS)
-// --- ROUTE POUR VÉRIFIER LES DOUBLONS (NPI ET TELEPHONE) ---
+app.post("/api/send-otp", express.json(), async (req, res) => {
+  const phone = cleanBeninPhone(req.body.phone);
+  const email = req.body.email; 
+
+  if (!phone) {
+    return res.status(400).json({ ok: false, error: "Numéro invalide (01XXXXXXXX)" });
+  }
+
+  if (!(await verifyRecaptcha(req.body.recaptcha, req.ip))) {
+    return res.status(400).json({ ok: false, error: "Vérification anti-robot échouée. Cochez la case et réessayez." });
+  }
+
+  const ipKey = `otp_ip:${req.ip || 'unknown'}`;
+  if (!(await takeRateLimit(ipKey, 5, 15 * 60 * 1000))) {
+    return res.status(429).json({ ok: false, error: "Trop de demandes de SMS depuis votre réseau. Patientez 15 minutes." });
+  }
+
+  if (!(await takeRateLimit(`otp:send:${phone}`, 1, 60 * 1000))) {
+    return res.status(429).json({ ok: false, error: "Patientez 1 minute avant de redemander." });
+  }
+
+  try {
+    const code = crypto.randomInt(100000, 999999).toString();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+    await pool.query(
+      `INSERT INTO otp_codes (phone, code, expires_at) VALUES ($1, $2, $3)
+      ON CONFLICT (phone)
+      DO UPDATE SET
+        code = $2,
+        expires_at = $3,
+        used_at = NULL`,
+      [phone, code, expiresAt]
+    );
+
+    const otpEnvoye = await envoyerOTP(phone, email, code);
+
+    if (!otpEnvoye) {
+      await pool.query(`DELETE FROM otp_codes WHERE phone = $1`, [phone]);
+      return res.status(502).json({ ok: false, error: "Impossible d'envoyer le code (problème technique)." });
+    }
+
+    return res.json({ ok: true, message: "Code envoyé avec succès." });
+  } catch (e) {
+    console.error("Erreur génération OTP:", e.message);
+    return res.status(500).json({ ok: false, error: "Erreur lors de l'envoi du code." });
+  }
+});
+
+// --- 2. ROUTE POUR VÉRIFIER LES DOUBLONS (NPI ET TELEPHONE) ---
 app.post("/api/check-doublon", express.json(), async (req, res) => {
   const { npi, phone } = req.body;
   
