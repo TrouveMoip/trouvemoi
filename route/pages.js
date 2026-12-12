@@ -188,7 +188,13 @@ const addTextFilter = (text, columns, values) => {
   </div>
 </div>
 
-        <div style="background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
+       <div style="position: relative; background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
+    <!-- 🔥 BULLE RONDE CLIGNOTANTE DES PROMOS -->
+${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_date > NOW() LIMIT 1`)).rows.length > 0 ? `
+  <a href="/promotions" class="promo-bubble" title="Voir les promotions">
+    🔥
+  </a>
+` : ""}
   <div style="flex: 1 1 380px;">
     <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros vérifiés</div>
     <h1 style="font-size: 40px; color: white; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #fbbf24;">qu'il vous faut.</span></h1>
