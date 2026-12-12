@@ -795,9 +795,9 @@ WHERE subscription_status = 'active'
     `);
 
     for (const pro of justExpired.rows) {
-      const message = `Bonjour ${pro.full_name}, votre abonnement TrouveMoi a expiré. Votre profil et vos agences sont masqués. Réglez 600 FCFA pour réactiver.`;
-      try { await sendSMS(pro.phone, message); } catch(e) { console.error("Erreur SMS expiration:", e); }
-    }
+  // On utilise la cascade intelligente (WhatsApp > Email > SMS)
+  await envoyerNotificationExpiration(pro);
+}
     
     // 5. On réactive ceux qui ont payé
     await pool.query(`
