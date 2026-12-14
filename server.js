@@ -814,6 +814,20 @@ WHERE subscription_status = 'active'
     `);
     
 await pool.query(`UPDATE promotions SET status = 'expired' WHERE status = 'active' AND end_date < NOW()`);
+    // Expiration des demandes de retrait après 24h
+const expiredWithdrawals = await pool.query(`
+  UPDATE withdrawal_requests 
+  SET status = 'rejected' 
+  WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at < NOW() 
+  RETURNING pro_id, amount
+`);
+
+for (const w of expiredWithdrawals.rows) {
+  await pool.query(
+    `UPDATE professional_applications SET referral_balance = referral_balance + $1 WHERE id = $2`,
+    [w.amount, w.pro_id]
+  );
+}
     return expiredResult.rowCount || 0;
   } catch (e) {
     console.error("Erreur cleanup:", e);
