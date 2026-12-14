@@ -996,14 +996,24 @@ router.get("/promotions", async (req, res) => {
   const pro = connected.pro;
 
   // On vérifie s'il a déjà une promo active
-  const activePromo = await pool.query(`SELECT id FROM promotions WHERE pro_id = $1 AND status IN ('pending_admin', 'active')`, [pro.id]);
-  if (activePromo.rows.length > 0) {
-    return res.send(page("Promotions", `<section class="card" style="text-align:center; max-width:500px; margin:40px auto;">
-      <h1 style="color:#f59e0b;">⏳ Promotion en cours</h1>
-      <p>Vous avez déjà une promotion active ou en attente de validation. Vous pourrez en créer une nouvelle une fois celle-ci terminée.</p>
-      <a href="/mon-espace-pro" class="button">Retour à mon espace</a>
-    </section>`, pro, { title: "Promotions" }));
-  }
+  const activePromo = await pool.query(`SELECT id, status FROM promotions WHERE pro_id = $1 AND status IN ('pending_admin', 'active')`, [pro.id]);
+if (activePromo.rows.length > 0) {
+  const promo = activePromo.rows[0];
+  const isActive = promo.status === 'active';
+  return res.send(page("Promotions", `<section class="card" style="text-align:center; max-width:500px; margin:40px auto;">
+    <h1 style="color:#f59e0b;">⏳ Promotion en cours</h1>
+    <p>Vous avez déjà une promotion active ou en attente de validation.</p>
+    
+    ${isActive ? `
+    <form action="/mon-espace-pro/promotions/annuler" method="POST" style="margin-top:20px;">
+      <input type="hidden" name="promo_id" value="${promo.id}">
+      <button type="submit" class="danger" style="width:100%;" onclick="return confirm('Êtes-vous sûr de vouloir arrêter cette promotion ? Les jours restants seront perdus.');">🛑 Arrêter cette promotion</button>
+    </form>
+    ` : ''}
+    
+    <a href="/mon-espace-pro" class="button secondary" style="margin-top:10px; width:100%;">Retour à mon espace</a>
+  </section>`, pro, { title: "Promotions" }));
+}
 
   const content = `
     <section class="card" style="max-width: 600px; margin: 40px auto;">
