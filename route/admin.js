@@ -1582,7 +1582,7 @@ router.get("/promotions", requireAdmin, async (req, res) => {
     SELECT pr.*, pa.full_name, pa.company_name 
     FROM promotions pr 
     JOIN professional_applications pa ON pr.pro_id = pa.id 
-    WHERE pr.status = 'pending_admin' 
+    WHERE pr.status IN ('pending_admin', 'active')
     ORDER BY pr.created_at ASC
   `);
   
@@ -1612,15 +1612,23 @@ router.get("/promotions", requireAdmin, async (req, res) => {
         ${p.photo_3 ? `<img src="${p.photo_3}" style="height:80px; border-radius:8px;">` : ''}
         
         <div style="display:flex; gap:10px; margin-top:20px;">
-          <form action="/admin/promotions/approuver" method="POST" style="flex:1;">
-            <input type="hidden" name="promo_id" value="${p.id}">
-            <button type="submit" class="success" style="width:100%;">✅ Approuver et publier</button>
-          </form>
-          <form action="/admin/promotions/rejeter" method="POST" style="flex:1;">
-            <input type="hidden" name="promo_id" value="${p.id}">
-            <button type="submit" class="danger" style="width:100%;" onclick="return confirm('Rejeter cette promotion ?');">❌ Rejeter</button>
-          </form>
-        </div>
+  ${p.status === 'pending_admin' ? `
+    <form action="/admin/promotions/approuver" method="POST" style="flex:1;">
+      <input type="hidden" name="promo_id" value="${p.id}">
+      <button type="submit" class="success" style="width:100%;">✅ Approuver et publier</button>
+    </form>
+    <form action="/admin/promotions/rejeter" method="POST" style="flex:1;">
+      <input type="hidden" name="promo_id" value="${p.id}">
+      <button type="submit" class="danger" style="width:100%;" onclick="return confirm('Rejeter cette promotion ?');">❌ Rejeter</button>
+    </form>
+  ` : `
+    <div style="flex:1; text-align:center; background:#ecfdf5; color:#065f46; padding:10px; border-radius:8px; font-weight:bold;">Promo Active</div>
+    <form action="/admin/promotions/suspendre" method="POST" style="flex:1;">
+      <input type="hidden" name="promo_id" value="${p.id}">
+      <button type="submit" class="danger" style="width:100%;" onclick="return confirm('Suspendre immédiatement cette promotion ?');">🚫 Suspendre</button>
+    </form>
+  `}
+</div>
       </div>
     `;
   });
