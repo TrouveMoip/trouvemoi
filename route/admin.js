@@ -1652,5 +1652,10 @@ router.post("/promotions/rejeter", requireAdmin, async (req, res) => {
   await pool.query(`UPDATE promotions SET status = 'rejected' WHERE id = $1`, [req.body.promo_id]);
   res.redirect(303, "/admin/promotions");
 });
+  // 4. Suspendre une promo active
+router.post("/promotions/suspendre", requireAdmin, async (req, res) => {
+  await pool.query(`UPDATE promotions SET status = 'suspended' WHERE id = $1`, [req.body.promo_id]);
+  res.redirect(303, "/admin/promotions");
+});
   return router;
 };
