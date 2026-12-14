@@ -1569,6 +1569,17 @@ app.get("/manifest.json", (req, res) => {
 app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
   // 👈 On récupère bien "description" et "network" ici
   const { montant, telephone, nom, email, description, network } = req.body;
+  // 🛡️ SÉCURITÉ : On force le montant côté serveur pour éviter les triches
+let montantSecurise = parseInt(montant);
+
+if (description && description.startsWith("INSCRIPTION|")) {
+  montantSecurise = 1500;
+} else if (description && description.startsWith("RENOUVELLEMENT|")) {
+  montantSecurise = 600;
+} else if (description && description.startsWith("PROMO|")) {
+  // Pour les promos, on s'assure que le montant minimum est de 2000
+  if (montantSecurise < 2000) montantSecurise = 2000;
+}
   
   if (!montant || !telephone) {
     return res.status(400).json({ ok: false, error: "Montant et téléphone requis." });
@@ -1585,7 +1596,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         "Idempotency-Key": idempotencyKey
       },
       body: JSON.stringify({
-        amount: String(montant), 
+        amount: String(montantSecurise), 
         currency: "XOF",
         country: "BJ",
         description: description || "Paiement TrouveMoi", // 👈 On utilise la description reçue
