@@ -1237,5 +1237,16 @@ router.post("/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }
     return res.json({ ok: false, error: "Erreur serveur" });
   }
 });
+  // --- ARRÊTER UNE PROMOTION ---
+router.post("/promotions/annuler", async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, "/mon-espace-pro");
+  
+  const promoId = req.body.promo_id;
+  // On change le statut en 'cancelled' pour qu'elle disparaisse du site
+  await pool.query(`UPDATE promotions SET status = 'cancelled' WHERE id = $1 AND pro_id = $2`, [promoId, connected.pro.id]);
+  
+  res.redirect(303, "/mon-espace-pro/promotions");
+});
   return router;
 };
