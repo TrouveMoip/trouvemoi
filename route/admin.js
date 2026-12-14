@@ -1716,7 +1716,8 @@ router.get("/finances", requireAdmin, async (req, res) => {
         (SELECT COALESCE(SUM(amount), 0) FROM ticket_orders WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status = 'paid') AS events
       FROM months m ORDER BY m.month DESC
     `);
-
+    
+    let totalAnnee = 0;
     let tableRows = monthlyStats.rows.map(r => {
       const mIns = Number(r.ins);
       const mAgen = Number(r.agences);
@@ -1724,6 +1725,8 @@ router.get("/finances", requireAdmin, async (req, res) => {
       const mPromo = Number(r.promos);
       const mEvent = Number(r.events);
       const mTotal = mIns + mAgen + mAbo + mPromo + mEvent;
+      
+      totalAnnee += mTotal;
       
       const dateObj = new Date(r.month + '-01');
       const monthName = dateObj.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
@@ -1800,7 +1803,12 @@ router.get("/finances", requireAdmin, async (req, res) => {
       </div>
 
       <div class="card" style="background:white; padding:20px; border-radius:12px; overflow-x:auto;">
-        <h2 style="font-size:18px; margin-bottom:15px;">📊 Détail de l'année ${selectedYear}</h2>
+      <div style="background:#eff6ff; padding:15px 20px; border-radius:12px; border-left:4px solid #3b82f6; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
+  <div style="font-size:16px; color:#1e40af; font-weight:bold; text-transform:uppercase;">Total de l'année ${selectedYear}</div>
+  <div style="font-size:26px; font-weight:900; color:#2563eb;">${totalAnnee.toLocaleString('fr-FR')} FCFA</div>
+</div>
+
+  <h2 style="font-size:18px; margin-bottom:15px;">📊 Détail de l'année ${selectedYear}</h2>
         <table style="width:100%; border-collapse:collapse; text-align:left; font-size:14px; min-width: 700px;">
           <thead>
             <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
