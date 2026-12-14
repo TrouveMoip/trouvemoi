@@ -1578,37 +1578,42 @@ router.get("/promotions", async (req, res) => {
   `);
 
   let cards = promos.rows.map(p => {
-    const name = p.company_name || p.full_name;
-    // Calcul du nombre de jours restants
-    const daysLeft = Math.ceil((new Date(p.end_date) - new Date()) / (1000 * 60 * 60 * 24));
-    
-    return `
-      <article class="pro-card" style="border:2px solid #10b981; position:relative; padding-top:20px;">
-        <!-- Badge de fin de promo -->
-        <div style="position:absolute; top:-12px; left:50%; transform:translateX(-50%); background:#ef4444; color:white; padding:5px 15px; border-radius:20px; font-size:12px; font-weight:bold; white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.2);">
-          ⏳ ${daysLeft} jour(s) restant(s)
-        </div>
+  const name = p.company_name || p.full_name;
+  const daysLeft = Math.ceil((new Date(p.end_date) - new Date()) / (1000 * 60 * 60 * 24));
+  
+  // 👇 CALCUL DU POURCENTAGE DE RÉDUCTION
+  const discount = Math.round(((p.old_price - p.promo_price) / p.old_price) * 100);
 
-        ${p.photo_1 ? `<img src="${p.photo_1}" loading="lazy" style="width:100%; height:180px; object-fit:cover; border-radius:12px; margin-bottom:15px;">` : ''}
-        
-        <div class="pro-name" style="font-size:20px; color:#1e3a8a;">${escapeHtml(p.title)}</div>
-        <div class="pro-meta" style="font-size:13px; margin-bottom:10px;">Par <strong>${escapeHtml(name)}</strong> à ${escapeHtml(p.city)}</div>
-        
-        <p style="font-size:14px; color:#475569; margin-bottom:15px;">${escapeHtml(p.description)}</p>
-        
-        <div style="margin-top:auto; background:#f8fafc; padding:15px; border-radius:12px; text-align:center;">
-          <div style="text-decoration:line-through; color:#ef4444; font-size:15px; margin-bottom:5px;">
-            Prix normal : ${p.old_price} FCFA
-          </div>
-          <div style="color:#10b981; font-size:26px; font-weight:900;">
-            ${p.promo_price} FCFA
-          </div>
+  return `
+    <article class="pro-card" style="border:2px solid #10b981; position:relative; padding-top:20px;">
+      <div style="position:absolute; top:-12px; left:50%; transform:translateX(-50%); background:#ef4444; color:white; padding:5px 15px; border-radius:20px; font-size:12px; font-weight:bold; white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.2);">
+        ⏳ ${daysLeft} jour(s) restant(s)
+      </div>
+      
+      <div style="position:absolute; top:10px; right:10px; background:#10b981; color:white; padding:4px 10px; border-radius:8px; font-size:13px; font-weight:900; box-shadow:0 2px 4px rgba(0,0,0,0.2);">
+        -${discount}%
+      </div>
+
+      ${p.photo_1 ? `<img src="${p.photo_1}" loading="lazy" style="width:100%; height:180px; object-fit:cover; border-radius:12px; margin-bottom:15px;">` : ''}
+      
+      <div class="pro-name" style="font-size:20px; color:#1e3a8a;">${escapeHtml(p.title)}</div>
+      <div class="pro-meta" style="font-size:13px; margin-bottom:10px;">Par <strong>${escapeHtml(name)}</strong> à ${escapeHtml(p.city)}</div>
+      
+      <p style="font-size:14px; color:#475569; margin-bottom:15px;">${escapeHtml(p.description)}</p>
+      
+      <div style="margin-top:auto; background:#f8fafc; padding:15px; border-radius:12px; text-align:center;">
+        <div style="text-decoration:line-through; color:#ef4444; font-size:15px; margin-bottom:5px;">
+          Prix normal : ${p.old_price} FCFA
         </div>
-        
-        <a href="/pro/${p.pro_id}" class="button success" style="margin-top:15px; width:100%;">Voir le profil du pro</a>
-      </article>
-    `;
-  }).join("");
+        <div style="color:#10b981; font-size:26px; font-weight:900;">
+          ${p.promo_price} FCFA
+        </div>
+      </div>
+      
+      <a href="/pro/${p.pro_id}" class="button success" style="margin-top:15px; width:100%;">Voir le profil du pro</a>
+    </article>
+  `;
+}).join("");
 
   res.send(page("Promotions", `
     <div style="text-align:center; margin: 30px 0;">
