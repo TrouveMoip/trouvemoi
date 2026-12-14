@@ -1658,28 +1658,37 @@ router.post("/promotions/suspendre", requireAdmin, async (req, res) => {
   await pool.query(`UPDATE promotions SET status = 'suspended' WHERE id = $1`, [req.body.promo_id]);
   res.redirect(303, "/admin/promotions");
 });
-  // ==========================================
+ // ==========================================
 // --- TABLEAU DE BORD FINANCIER ---
 // ==========================================
 router.get("/finances", requireAdmin, async (req, res) => {
   try {
-    // 1. Calcul des totaux globaux par catégorie (Requêtes simplifiées pour éviter les erreurs)
+    // 1. Gestion du filtre par Année (Par défaut, l'année en cours)
+    const currentYear = new Date().getFullYear();
+    const selectedYear = req.query.year ? parseInt(req.query.year) : currentYear;
+
+    // 2. Récupérer la liste des années où il y a eu des paiements (pour le menu déroulant)
+    const yearsQuery = await pool.query(`
+      SELECT DISTINCT EXTRACT(YEAR FROM created_at)::int AS year FROM professional_applications WHERE payment_status = 'paid'
+      UNION
+      SELECT DISTINCT EXTRACT(YEAR FROM created_at)::int AS year FROM subscription_payments
+      UNION
+      SELECT DISTINCT EXTRACT(YEAR FROM created_at)::int AS year FROM promotions
+      ORDER BY year DESC
+    `);
+    let yearsOptions = yearsQuery.rows.map(r => `<option value="${r.year}" ${r.year === selectedYear ? 'selected' : ''}>${r.year}</option>`).join("");
+    if (!yearsOptions.includes(String(selectedYear))) {
+       yearsOptions += `<option value="${selectedYear}" selected>${selectedYear}</option>`;
+    }
+
+    // 3. Totaux Globaux (On garde tout l'historique pour les cartes du haut)
     const insQuery = await pool.query(`SELECT COALESCE(SUM(payment_amount), 0) AS total FROM professional_applications WHERE payment_status = 'paid'`);
     const agencesQuery = await pool.query(`SELECT COALESCE(COUNT(*), 0) * 1500 AS total FROM agencies WHERE status = 'approved'`);
     const abosQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM subscription_payments`);
-    
     const promosQuery = await pool.query(`
-      SELECT COALESCE(SUM(
-        CASE 
-          WHEN duration_days = 3 THEN 2000 
-          WHEN duration_days = 7 THEN 3000 
-          WHEN duration_days = 15 THEN 5000 
-          WHEN duration_days = 30 THEN 8000 
-          ELSE 0 
-        END), 0) AS total 
+      SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0) AS total 
       FROM promotions WHERE status IN ('pending_admin', 'active', 'expired')
     `);
-
     const eventsQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM ticket_orders WHERE status = 'paid'`);
 
     const tIns = Number(insQuery.rows[0].total);
@@ -1689,12 +1698,14 @@ router.get("/finances", requireAdmin, async (req, res) => {
     const tEvents = Number(eventsQuery.rows[0].total);
     const totalGlobal = tIns + tAgences + tAbos + tPromos + tEvents;
 
-    // 2. Calcul des détails par mois (Les 6 derniers mois)
+    // 4. Détails par mois (UNIQUEMENT pour l'année sélectionnée)
+    // On génère les 12 mois de l'année choisie
     const monthlyStats = await pool.query(`
       WITH months AS (
         SELECT TO_CHAR(d, 'YYYY-MM') AS month FROM generate_series(
-          date_trunc('month', CURRENT_DATE) - INTERVAL '5 months',
-          date_trunc('month', CURRENT_DATE), '1 month'::interval
+          TO_DATE('${selectedYear}-01-01', 'YYYY-MM-DD'),
+          TO_DATE('${selectedYear}-12-01', 'YYYY-MM-DD'),
+          '1 month'::interval
         ) d
       )
       SELECT m.month,
@@ -1706,7 +1717,6 @@ router.get("/finances", requireAdmin, async (req, res) => {
       FROM months m ORDER BY m.month DESC
     `);
 
-    // Préparation des lignes du tableau HTML
     let tableRows = monthlyStats.rows.map(r => {
       const mIns = Number(r.ins);
       const mAgen = Number(r.agences);
@@ -1718,6 +1728,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
       const dateObj = new Date(r.month + '-01');
       const monthName = dateObj.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
 
+      // Si le mois n'a aucun revenu, on peut décider de l'afficher quand même avec des 0 (utile pour voir les mois creux)
       return `
         <tr style="border-bottom:1px solid #e2e8f0;">
           <td style="padding:12px; text-transform:capitalize; font-weight:bold;">${monthName}</td>
@@ -1731,43 +1742,66 @@ router.get("/finances", requireAdmin, async (req, res) => {
       `;
     }).join("");
 
-    // 3. Affichage HTML
+    // 5. Affichage HTML
     const content = `
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+      <style>
+        @media print {
+          header, nav, .no-print, .admin-menu { display: none !important; }
+          body { background: white; }
+          .card { box-shadow: none; border: 1px solid #000; }
+        }
+      </style>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;" class="no-print">
         <h1 style="margin:0;">💰 Tableau de bord Financier</h1>
+        
+        <div style="display:flex; gap:10px;">
+          <!-- Formulaire de filtre par année -->
+          <form method="GET" action="/admin/finances" style="display:flex; gap:5px; margin:0;">
+            <select name="year" style="padding:10px; border-radius:8px; border:1px solid #ccc; font-weight:bold;">
+              ${yearsOptions}
+            </select>
+            <button type="submit" style="padding:10px 15px; background:#3b82f6; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">Filtrer</button>
+          </form>
+          
+          <!-- Bouton d'impression / téléchargement PDF -->
+          <button onclick="window.print()" style="padding:10px 15px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer; display:flex; align-items:center; gap:5px;">
+            📥 Télécharger / Imprimer
+          </button>
+        </div>
       </div>
 
       <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:15px; margin-bottom:20px;">
         <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #3b82f6; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-          <div style="font-size:13px; color:#64748b;">Inscriptions</div>
+          <div style="font-size:13px; color:#64748b;">Inscriptions (Total)</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tIns.toLocaleString('fr-FR')} F</div>
         </div>
         <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #0ea5e9; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-          <div style="font-size:13px; color:#64748b;">Agences</div>
+          <div style="font-size:13px; color:#64748b;">Agences (Total)</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tAgences.toLocaleString('fr-FR')} F</div>
         </div>
         <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #8b5cf6; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-          <div style="font-size:13px; color:#64748b;">Abonnements</div>
+          <div style="font-size:13px; color:#64748b;">Abonnements (Total)</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tAbos.toLocaleString('fr-FR')} F</div>
         </div>
         <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #f59e0b; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-          <div style="font-size:13px; color:#64748b;">Promotions</div>
+          <div style="font-size:13px; color:#64748b;">Promotions (Total)</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tPromos.toLocaleString('fr-FR')} F</div>
         </div>
         <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #ef4444; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-          <div style="font-size:13px; color:#64748b;">Événements</div>
+          <div style="font-size:13px; color:#64748b;">Événements (Total)</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tEvents.toLocaleString('fr-FR')} F</div>
         </div>
       </div>
 
       <div style="background:#ecfdf5; padding:25px; border-radius:16px; border:2px solid #10b981; text-align:center; margin-bottom:30px;">
-        <div style="font-size:16px; color:#065f46; font-weight:bold; text-transform:uppercase;">Chiffre d'Affaires Global</div>
+        <div style="font-size:16px; color:#065f46; font-weight:bold; text-transform:uppercase;">Chiffre d'Affaires Global (Depuis le début)</div>
         <div style="font-size:40px; font-weight:900; color:#10b981;">${totalGlobal.toLocaleString('fr-FR')} FCFA</div>
       </div>
 
       <div class="card" style="background:white; padding:20px; border-radius:12px; overflow-x:auto;">
-        <h2 style="font-size:18px; margin-bottom:15px;">📊 Détail des 6 derniers mois</h2>
-        <table style="width:100%; border-collapse:collapse; text-align:left; font-size:14px; min-width: 600px;">
+        <h2 style="font-size:18px; margin-bottom:15px;">📊 Détail de l'année ${selectedYear}</h2>
+        <table style="width:100%; border-collapse:collapse; text-align:left; font-size:14px; min-width: 700px;">
           <thead>
             <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
               <th style="padding:12px;">Mois</th>
