@@ -1663,56 +1663,33 @@ router.post("/promotions/suspendre", requireAdmin, async (req, res) => {
 // ==========================================
 router.get("/finances", requireAdmin, async (req, res) => {
   try {
-    // 1. Calcul des totaux globaux par catégorie et par fournisseur
-    // (On utilise COALESCE pour avoir 0 au lieu de null si vide)
+    // 1. Calcul des totaux globaux par catégorie (Requêtes simplifiées pour éviter les erreurs)
+    const insQuery = await pool.query(`SELECT COALESCE(SUM(payment_amount), 0) AS total FROM professional_applications WHERE payment_status = 'paid'`);
+    const agencesQuery = await pool.query(`SELECT COALESCE(COUNT(*), 0) * 1500 AS total FROM agencies WHERE status = 'approved'`);
+    const abosQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM subscription_payments`);
     
-    // Inscriptions Pros
-    const insQuery = await pool.query(`
-      SELECT 
-        COALESCE(SUM(payment_amount), 0) AS total,
-        COALESCE(SUM(CASE WHEN payment_method = 'kkiapay' THEN payment_amount ELSE 0 END), 0) AS kkiapay,
-        COALESCE(SUM(CASE WHEN payment_method != 'kkiapay' OR payment_method IS NULL THEN payment_amount ELSE 0 END), 0) AS saspay
-      FROM professional_applications WHERE payment_status = 'paid'
-    `);
-
-    // Agences (On suppose que le prix est de 1500 F dans une table ou champ dédié)
-    const agencesQuery = await pool.query(`
-      SELECT COALESCE(COUNT(*), 0) * 1500 AS total FROM agencies WHERE status = 'approved'
-    `);
-
-    // Abonnements
-    const abosQuery = await pool.query(`
-      SELECT 
-        COALESCE(SUM(amount), 0) AS total,
-        COALESCE(SUM(CASE WHEN payment_method = 'kkiapay' THEN amount ELSE 0 END), 0) AS kkiapay,
-        COALESCE(SUM(CASE WHEN payment_method != 'kkiapay' OR payment_method IS NULL THEN amount ELSE 0 END), 0) AS saspay
-      FROM subscription_payments
-    `);
-
-    // Promotions (Calculé selon la durée)
     const promosQuery = await pool.query(`
-      SELECT 
-        COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0) AS total
+      SELECT COALESCE(SUM(
+        CASE 
+          WHEN duration_days = 3 THEN 2000 
+          WHEN duration_days = 7 THEN 3000 
+          WHEN duration_days = 15 THEN 5000 
+          WHEN duration_days = 30 THEN 8000 
+          ELSE 0 
+        END), 0) AS total 
       FROM promotions WHERE status IN ('pending_admin', 'active', 'expired')
     `);
 
-    // Billetterie (Événements - On prend le montant total des billets payés)
-    const eventsQuery = await pool.query(`
-      SELECT COALESCE(SUM(amount), 0) AS total FROM ticket_orders WHERE status = 'paid'
-    `);
+    const eventsQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM ticket_orders WHERE status = 'paid'`);
 
-    // On prépare les totaux
     const tIns = Number(insQuery.rows[0].total);
     const tAgences = Number(agencesQuery.rows[0].total);
     const tAbos = Number(abosQuery.rows[0].total);
     const tPromos = Number(promosQuery.rows[0].total);
     const tEvents = Number(eventsQuery.rows[0].total);
-
-    const sasTotal = Number(insQuery.rows[0].saspay) + Number(abosQuery.rows[0].saspay);
-    const kkiaTotal = Number(insQuery.rows[0].kkiapay) + Number(abosQuery.rows[0].kkiapay);
     const totalGlobal = tIns + tAgences + tAbos + tPromos + tEvents;
 
-    // 2. Calcul des détails par mois (6 derniers mois)
+    // 2. Calcul des détails par mois (Les 6 derniers mois)
     const monthlyStats = await pool.query(`
       WITH months AS (
         SELECT TO_CHAR(d, 'YYYY-MM') AS month FROM generate_series(
@@ -1725,9 +1702,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
         (SELECT COALESCE(COUNT(*), 0) * 1500 FROM agencies WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status = 'approved') AS agences,
         (SELECT COALESCE(SUM(amount), 0) FROM subscription_payments WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month) AS abos,
         (SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0) FROM promotions WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status IN ('pending_admin', 'active', 'expired')) AS promos,
-        (SELECT COALESCE(SUM(amount), 0) FROM ticket_orders WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status = 'paid') AS events,
-        (SELECT COALESCE(SUM(payment_amount), 0) FROM professional_applications WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND payment_status = 'paid' AND (payment_method = 'kkiapay')) + (SELECT COALESCE(SUM(amount), 0) FROM subscription_payments WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND (payment_method = 'kkiapay')) AS kkia_mois,
-        (SELECT COALESCE(SUM(payment_amount), 0) FROM professional_applications WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND payment_status = 'paid' AND (payment_method != 'kkiapay' OR payment_method IS NULL)) + (SELECT COALESCE(SUM(amount), 0) FROM subscription_payments WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND (payment_method != 'kkiapay' OR payment_method IS NULL)) AS sas_mois
+        (SELECT COALESCE(SUM(amount), 0) FROM ticket_orders WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status = 'paid') AS events
       FROM months m ORDER BY m.month DESC
     `);
 
@@ -1738,8 +1713,6 @@ router.get("/finances", requireAdmin, async (req, res) => {
       const mAbo = Number(r.abos);
       const mPromo = Number(r.promos);
       const mEvent = Number(r.events);
-      const mKkia = Number(r.kkia_mois);
-      const mSas = Number(r.sas_mois);
       const mTotal = mIns + mAgen + mAbo + mPromo + mEvent;
       
       const dateObj = new Date(r.month + '-01');
@@ -1748,14 +1721,12 @@ router.get("/finances", requireAdmin, async (req, res) => {
       return `
         <tr style="border-bottom:1px solid #e2e8f0;">
           <td style="padding:12px; text-transform:capitalize; font-weight:bold;">${monthName}</td>
-          <td style="padding:12px; color:#3b82f6;">${mIns.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; color:#0ea5e9;">${mAgen.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; color:#8b5cf6;">${mAbo.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; color:#f59e0b;">${mPromo.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; color:#ef4444;">${mEvent.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; color:#64748b;">${mSas.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; color:#64748b;">${mKkia.toLocaleString('fr-FR')}</td>
-          <td style="padding:12px; font-weight:bold; color:#10b981;">${mTotal.toLocaleString('fr-FR')}</td>
+          <td style="padding:12px; color:#3b82f6;">${mIns.toLocaleString('fr-FR')} F</td>
+          <td style="padding:12px; color:#0ea5e9;">${mAgen.toLocaleString('fr-FR')} F</td>
+          <td style="padding:12px; color:#8b5cf6;">${mAbo.toLocaleString('fr-FR')} F</td>
+          <td style="padding:12px; color:#f59e0b;">${mPromo.toLocaleString('fr-FR')} F</td>
+          <td style="padding:12px; color:#ef4444;">${mEvent.toLocaleString('fr-FR')} F</td>
+          <td style="padding:12px; font-weight:bold; color:#10b981;">${mTotal.toLocaleString('fr-FR')} F</td>
         </tr>
       `;
     }).join("");
@@ -1767,36 +1738,25 @@ router.get("/finances", requireAdmin, async (req, res) => {
       </div>
 
       <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:15px; margin-bottom:20px;">
-        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #3b82f6;">
+        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #3b82f6; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
           <div style="font-size:13px; color:#64748b;">Inscriptions</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tIns.toLocaleString('fr-FR')} F</div>
         </div>
-        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #0ea5e9;">
+        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #0ea5e9; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
           <div style="font-size:13px; color:#64748b;">Agences</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tAgences.toLocaleString('fr-FR')} F</div>
         </div>
-        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #8b5cf6;">
+        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #8b5cf6; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
           <div style="font-size:13px; color:#64748b;">Abonnements</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tAbos.toLocaleString('fr-FR')} F</div>
         </div>
-        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #f59e0b;">
+        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #f59e0b; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
           <div style="font-size:13px; color:#64748b;">Promotions</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tPromos.toLocaleString('fr-FR')} F</div>
         </div>
-        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #ef4444;">
+        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #ef4444; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
           <div style="font-size:13px; color:#64748b;">Événements</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tEvents.toLocaleString('fr-FR')} F</div>
-        </div>
-      </div>
-
-      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px; margin-bottom:30px;">
-        <div style="background:#f8fafc; padding:20px; border-radius:12px; border:1px solid #e2e8f0; text-align:center;">
-           <div style="font-size:14px; color:#64748b; font-weight:bold;">💳 Encaissé via SasPay</div>
-           <div style="font-size:24px; font-weight:800; color:#1e293b;">${sasTotal.toLocaleString('fr-FR')} F</div>
-        </div>
-        <div style="background:#f8fafc; padding:20px; border-radius:12px; border:1px solid #e2e8f0; text-align:center;">
-           <div style="font-size:14px; color:#64748b; font-weight:bold;">💳 Encaissé via Kkiapay</div>
-           <div style="font-size:24px; font-weight:800; color:#1e293b;">${kkiaTotal.toLocaleString('fr-FR')} F</div>
         </div>
       </div>
 
@@ -1807,7 +1767,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
 
       <div class="card" style="background:white; padding:20px; border-radius:12px; overflow-x:auto;">
         <h2 style="font-size:18px; margin-bottom:15px;">📊 Détail des 6 derniers mois</h2>
-        <table style="width:100%; border-collapse:collapse; text-align:left; font-size:14px; min-width: 800px;">
+        <table style="width:100%; border-collapse:collapse; text-align:left; font-size:14px; min-width: 600px;">
           <thead>
             <tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
               <th style="padding:12px;">Mois</th>
@@ -1816,8 +1776,6 @@ router.get("/finances", requireAdmin, async (req, res) => {
               <th style="padding:12px; color:#8b5cf6;">Abos</th>
               <th style="padding:12px; color:#f59e0b;">Promos</th>
               <th style="padding:12px; color:#ef4444;">Évén.</th>
-              <th style="padding:12px; color:#64748b;">SasPay</th>
-              <th style="padding:12px; color:#64748b;">Kkiapay</th>
               <th style="padding:12px; color:#10b981;">TOTAL</th>
             </tr>
           </thead>
@@ -1830,7 +1788,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
     res.send(page("Finances", content, null));
   } catch (e) {
     console.error("Erreur finances:", e);
-    res.status(500).send("Erreur lors du calcul des finances.");
+    res.status(500).send("Erreur lors du calcul des finances. Vérifiez les logs Render.");
   }
 });
   return router;
