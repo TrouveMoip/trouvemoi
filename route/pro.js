@@ -817,31 +817,63 @@ if (smsResult?.error) {
   });
 
   router.post("/demander-retrait", async (req, res) => {
-    const proConnected = await getConnectedPro(req);
-    if (!proConnected) return res.redirect(303, "/mon-espace-pro");
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, "/mon-espace-pro");
 
-    const amount = Number(req.body.amount);
-const phoneNumber = cleanBeninPhone(req.body.phone_number);
+  const pro = connected.pro;
+  const amount = parseInt(req.body.amount, 10);
+  const phone = String(req.body.phone_number || "").trim();
 
-if (!phoneNumber || !Number.isInteger(amount) || amount < 1000) {
-  return res.status(400).send(page("Erreur", "<h2>Montant ou numéro invalide (minimum 1000 FCFA).</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
-}
-
-try {
-  const done = await pool.query(
-    `WITH debit AS (UPDATE professional_applications SET referral_balance = referral_balance - $1::int WHERE id = $2 AND referral_balance >= $1::int RETURNING id)
-     INSERT INTO withdrawal_requests (pro_id, amount, phone_number, status) SELECT id, $1::int, $3::text, 'pending' FROM debit`,
-    [amount, proConnected.pro.id, phoneNumber]
-  );
-  if (!done.rowCount) {
-    return res.status(400).send(page("Erreur", "<h2>Solde insuffisant. Vous ne pouvez pas retirer plus que ce que vous avez.</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
+  // Minimum 1000 FCFA
+  if (!Number.isInteger(amount) || amount < 1000) {
+    return res.redirect(303, "/mon-espace-pro?retrait=min");
   }
-  res.redirect(303, "/mon-espace-pro");
-} catch (e) {
-  console.error("Erreur retrait:", e);
-  res.status(500).send(page("Erreur", "<h2>Erreur lors de la demande de retrait.</h2><a href='/mon-espace-pro'>Retour</a>", proConnected));
-}
-  });
+
+  // Numéro Mobile Money valide
+  if (!/^01[0-9]{8}$/.test(phone)) {
+    return res.redirect(303, "/mon-espace-pro?retrait=phone");
+  }
+
+  const client = await pool.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    // On réserve le montant sur le solde du pro
+    const update = await client.query(
+      `UPDATE professional_applications 
+       SET referral_balance = referral_balance - $1 
+       WHERE id = $2 AND referral_balance >= $1 
+       RETURNING referral_balance`,
+      [amount, pro.id]
+    );
+
+    if (!update.rowCount) {
+      await client.query("ROLLBACK");
+      return res.redirect(303, "/mon-espace-pro?retrait=solde");
+    }
+
+    // On enregistre la demande avec expiration dans 24h
+    await client.query(
+      `INSERT INTO withdrawal_requests 
+       (pro_id, amount, phone_number, status, expires_at)
+       VALUES ($1, $2, $3, 'pending', NOW() + INTERVAL '24 hours')`,
+      [pro.id, amount, phone]
+    );
+
+    await client.query("COMMIT");
+
+    // Redirection avec message de succès
+    return res.redirect(303, "/mon-espace-pro?retrait=demande");
+
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur demande retrait:", e);
+    return res.redirect(303, "/mon-espace-pro?retrait=erreur");
+  } finally {
+    client.release();
+  }
+});
 
   // ==========================================
   // 💳 PAIEMENT MULTI-AGENCES
