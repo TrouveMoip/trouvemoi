@@ -123,9 +123,81 @@ router.post("/logout", async (req, res) => {
     const pendingDeletion = gdprRequests.some(r => r.request_type === "deletion" && r.status === "pending");
     const isOnLeave = proConnected.pro.unavailable_until && new Date(proConnected.pro.unavailable_until) > new Date();
     const leaveStatus = isOnLeave ? `<span class="badge" style="background:#fee2e2;color:#991b1b;">En congés jusqu'au ${new Date(proConnected.pro.unavailable_until).toLocaleDateString("fr-FR")}</span>` : `<span class="badge" style="background:#d1fae5;color:#065f46;">Actif</span>`;
+    let retraitAlert = "";
 
+if (req.query.retrait === "demande") {
+  retraitAlert = `
+    <script>
+      document.addEventListener("DOMContentLoaded", function() {
+        Swal.fire({
+          icon: 'success',
+          title: 'Demande enregistrée !',
+          text: "Votre demande de retrait a bien été enregistrée. Le délai de traitement est de 24 heures. Vous recevrez vos fonds sur votre compte Mobile Money.",
+          confirmButtonText: 'Compris',
+          confirmButtonColor: '#10b981'
+        });
+      });
+    </script>
+  `;
+} else if (req.query.retrait === "min") {
+  retraitAlert = `
+    <script>
+      document.addEventListener("DOMContentLoaded", function() {
+        Swal.fire({
+          icon: 'error',
+          title: 'Montant trop faible',
+          text: "Le montant minimum de retrait est de 1 000 FCFA.",
+          confirmButtonText: 'OK',
+          confirmButtonColor: '#ef4444'
+        });
+      });
+    </script>
+  `;
+} else if (req.query.retrait === "solde") {
+  retraitAlert = `
+    <script>
+      document.addEventListener("DOMContentLoaded", function() {
+        Swal.fire({
+          icon: 'error',
+          title: 'Solde insuffisant',
+          text: "Votre solde de parrainage est insuffisant pour ce retrait.",
+          confirmButtonText: 'OK',
+          confirmButtonColor: '#ef4444'
+        });
+      });
+    </script>
+  `;
+} else if (req.query.retrait === "phone") {
+  retraitAlert = `
+    <script>
+      document.addEventListener("DOMContentLoaded", function() {
+        Swal.fire({
+          icon: 'error',
+          title: 'Numéro invalide',
+          text: "Veuillez entrer un numéro Mobile Money valide (ex: 0196579102).",
+          confirmButtonText: 'OK',
+          confirmButtonColor: '#ef4444'
+        });
+      });
+    </script>
+  `;
+} else if (req.query.retrait === "erreur") {
+  retraitAlert = `
+    <script>
+      document.addEventListener("DOMContentLoaded", function() {
+        Swal.fire({
+          icon: 'error',
+          title: 'Erreur',
+          text: "Une erreur est survenue. Veuillez réessayer.",
+          confirmButtonText: 'OK',
+          confirmButtonColor: '#ef4444'
+        });
+      });
+    </script>
+  `;
+}
     res.send(page("Espace pro", `
-      
+      ${retraitAlert}
       ${proConnected.pro.subscription_status === 'expired' ? `
         <div class="alert alert-animated" style="text-align:center; margin-bottom:20px;">
           ⚠️ Votre abonnement a expiré. Votre profil et vos agences ne sont plus visibles.
