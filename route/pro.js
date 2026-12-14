@@ -293,6 +293,22 @@ if (req.query.retrait === "demande") {
             <div style="font-size: 28px; font-weight: 800; color: #059669;">${proConnected.pro.referral_balance || 0} FCFA</div>
           </div>
 
+         ${(proConnected.pro.referral_balance || 0) >= 1000 ? `
+  <div style="background:#f0fdf4; border:1px solid #10b981; padding:10px; border-radius:8px; margin-bottom:10px; text-align:center;">
+    <p style="margin:0; font-size:12px; color:#065f46;">
+      💰 Votre solde : <strong>${proConnected.pro.referral_balance} FCFA</strong><br>
+      ✅ Vous pouvez retirer (minimum 1 000 FCFA)
+    </p>
+  </div>
+` : `
+  <div style="background:#fffbeb; border:1px solid #f59e0b; padding:10px; border-radius:8px; margin-bottom:10px; text-align:center;">
+    <p style="margin:0; font-size:12px; color:#92400e;">
+      💰 Votre solde : <strong>${proConnected.pro.referral_balance || 0} FCFA</strong><br>
+      ⚠️ Minimum de retrait : <strong>1 000 FCFA</strong><br>
+      Il vous manque <strong>${1000 - (proConnected.pro.referral_balance || 0)} FCFA</strong> pour pouvoir retirer.
+    </p>
+  </div>
+`}
           <form action="/mon-espace-pro/demander-retrait" method="POST" style="margin:0; background: white; padding: 12px; border-radius: 8px; border:1px solid #e5e7eb;">
             <label style="margin-top:0; font-size:12px;">Numéro Mobile Money</label>
             <input name="phone_number" required maxlength="30" placeholder="01XXXXXXXX" pattern="01[0-9]{8}" style="padding:8px; margin-bottom:8px;">
