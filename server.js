@@ -1144,6 +1144,7 @@ img { max-width: 100%; }
       <summary class="footer-title">Informations</summary>
       <div class="footer-links">
         <a href="/a-propos">À propos</a>
+        <a href="/faq">❓ FAQ / Aide</a>
         <a href="/contact">Contact</a>
         <a href="/suivi">Suivi</a>
         <a href="/blog">Blog</a>
