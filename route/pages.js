@@ -1633,5 +1633,62 @@ router.get("/promotions", async (req, res) => {
     </div>
   `, proConnected));
 });
+  // ==========================================
+// --- PAGE FAQ / CENTRE D'AIDE ---
+// ==========================================
+router.get("/faq", async (req, res) => {
+  const proConnected = await getConnectedPro(req);
+
+  const faqItem = (question, answer) => `
+    <details style="background:white; margin-bottom:12px; padding:16px 20px; border-radius:12px; border:1px solid #e2e8f0; box-shadow:0 2px 4px rgba(0,0,0,0.03);">
+      <summary style="cursor:pointer; font-weight:700; color:#1e3a8a; font-size:16px; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+        ${question}
+        <span style="color:#f59e0b; font-size:20px; font-weight:bold;">+</span>
+      </summary>
+      <p style="margin-top:12px; color:#475569; font-size:15px; line-height:1.6;">${answer}</p>
+    </details>
+  `;
+
+  const content = `
+    <style>
+      details[open] summary span { transform: rotate(45deg); display:inline-block; }
+      details summary::-webkit-details-marker { display:none; }
+    </style>
+
+    <section style="max-width: 800px; margin: 30px auto;">
+      <div style="text-align:center; margin-bottom:30px;">
+        <h1 style="color:#1e3a8a; font-size:32px; margin-bottom:10px;">❓ Centre d'Aide (FAQ)</h1>
+        <p style="color:#64748b; font-size:16px;">Trouvez rapidement les réponses à vos questions.</p>
+      </div>
+
+      <!-- SECTION CLIENTS -->
+      <h2 style="color:#10b981; font-size:22px; margin: 25px 0 15px 0; border-bottom: 2px solid #10b981; padding-bottom: 8px;">🤝 Pour les Clients</h2>
+      ${faqItem("L'utilisation de TrouveMoi est-elle payante ?", "Non, TrouveMoi est <strong>100% gratuit</strong> pour les clients. Vous pouvez rechercher un professionnel, voir ses avis et le contacter sans rien payer.")}
+      ${faqItem("Comment contacter un professionnel ?", "Sur la fiche du professionnel, cliquez sur <strong>Appeler</strong> ou <strong>WhatsApp</strong>. Vous serez directement mis en relation. Si le pro a masqué son numéro, utilisez le bouton Contacter.")}
+      ${faqItem("Dois-je payer le professionnel sur le site ?", "Non. Le paiement des prestations se fait directement entre vous et le pro. <strong>⚠️ Attention :</strong> ne payez jamais avant d'avoir rencontré le professionnel.")}
+      ${faqItem("Comment laisser un avis ?", "Après avoir contacté un professionnel via TrouveMoi, rendez-vous sur son profil et cliquez sur <strong>Laisser un avis</strong>. Les avis sont vérifiés avant publication.")}
+
+      <!-- SECTION PROS -->
+      <h2 style="color:#2563eb; font-size:22px; margin: 35px 0 15px 0; border-bottom: 2px solid #2563eb; padding-bottom: 8px;">💼 Pour les Professionnels</h2>
+      ${faqItem("Combien coûte l'inscription sur TrouveMoi ?", "L'inscription est de <strong>1 500 FCFA</strong> (frais de dossier uniques). Ensuite, l'abonnement est de <strong>600 FCFA/mois</strong>, mais les <strong>6 premiers mois sont 100% gratuits</strong> après validation de votre profil !")}
+      ${faqItem("Pourquoi mon profil n'apparaît plus dans les recherches ?", "Si votre profil n'est plus visible, c'est que votre abonnement a expiré. Connectez-vous à votre Espace Pro et cliquez sur <strong>Payer mon abonnement</strong> pour le réactiver immédiatement.")}
+      ${faqItem("Qu'est-ce que la vérification KYC ?", "C'est la vérification de votre identité (NPI, photo visage, pièce d'identité). Elle est obligatoire pour rassurer les clients. Les pros vérifiés reçoivent un badge bleu ✔️ et plus de clients.")}
+      ${faqItem("Comment lancer une promotion ?", "Dans votre Espace Pro, cliquez sur le bandeau orange <strong>Créer une promo</strong>. Choisissez la durée (3j = 2000F, 7j = 3000F, 15j = 5000F, 30j = 8000F), ajoutez vos photos et votre prix barré. Vous apparaîtrez sur la page d'accueil !")}
+      ${faqItem("Comment fonctionne le parrainage ?", "Dans votre Espace Pro, copiez votre lien de parrainage. Gagnez <strong>100 FCFA</strong> par professionnel qui s'inscrit et paie avec votre lien. Retrait possible par Mobile Money (minimum 1 000 FCFA, délai 24h).")}
+
+      <!-- SECTION PAIEMENTS & SÉCURITÉ -->
+      <h2 style="color:#f59e0b; font-size:22px; margin: 35px 0 15px 0; border-bottom: 2px solid #f59e0b; padding-bottom: 8px;">💳 Paiements & Sécurité</h2>
+      ${faqItem("Quels sont les moyens de paiement acceptés ?", "Nous acceptons les paiements Mobile Money (<strong>MTN, Moov, Celtiis</strong>) via SasPay, ainsi que les cartes bancaires via Kkiapay.")}
+      ${faqItem("J'ai payé mais mon profil n'est pas activé, que faire ?", "Si vous avez validé le code secret sur votre téléphone, patientez 5 minutes et actualisez la page. Si le problème persiste, contactez notre support avec votre numéro de transaction.")}
+      ${faqItem("Mes données sont-elles protégées ?", "Oui. TrouveMoi (ADK Services) respecte la loi sur la protection des données (APDP). Vos documents KYC sont chiffrés et ne sont jamais partagés aux clients.")}
+
+      <div style="text-align:center; margin-top:40px; padding:25px; background:#f8fafc; border-radius:16px; border:1px solid #e2e8f0;">
+        <h3 style="margin-bottom:10px; color:#1e293b;">Vous n'avez pas trouvé votre réponse ?</h3>
+        <a href="/contact" class="button" style="background:#2563eb;">📩 Contactez-nous</a>
+      </div>
+    </section>
+  `;
+  res.send(page("FAQ - Centre d'aide", content, proConnected));
+});
   return router;
 };
