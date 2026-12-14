@@ -60,6 +60,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
     ];
 
     if (role === 'super_admin') {
+      links.push({ href: "/admin/finances", label: "💰 Finances", badge: 0 });
       links.push({ href: "/admin/rgpd", label: "🔐 RGPD", badge: gdprCount });
       links.push({ href: "/admin/retraits", label: "💸 Retraits", badge: withdrawalsCount });
       links.push({ href: "/admin/dons", label: "❤️ Dons", badge: 0 });
