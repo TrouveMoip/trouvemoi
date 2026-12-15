@@ -76,7 +76,7 @@ return { ok: true };
   // ==========================================
   router.get('/billetterie', async (req, res) => {
     try {
-      const r = await pool.query(`SELECT * FROM events WHERE status = 'published' AND event_date > NOW() - INTERVAL '6 hours' ORDER BY event_date ASC`);
+      const r = await pool.query(`SELECT * FROM events WHERE status = 'published' AND event_date > NOW() - INTERVAL '6 hours' AND COALESCE(is_private, false) = false ORDER BY event_date ASC`);
       const cards = r.rows.map(ev => `
         <article class="card" style="margin-bottom:14px;">
           ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 700))}" alt="${e(ev.name)}" loading="lazy" style="width:100%;max-height:300px;object-fit:cover;border-radius:10px;margin-bottom:10px;">` : ''}
@@ -91,7 +91,7 @@ return { ok: true };
 
   router.get('/billetterie/:id(\\d+)', async (req, res) => {
   try {
-    const r = await pool.query(`SELECT * FROM events WHERE id = $1 AND status = 'published'`, [req.params.id]);
+    const r = await pool.query(`SELECT * FROM events WHERE id = $1 AND status = 'published' AND COALESCE(is_private, false) = false`, [req.params.id]);
     const ev = r.rows[0];
     if (!ev) return res.status(404).send(msgPage('Événement introuvable', '<p>Cet événement n\'existe pas ou n\'est plus en vente.</p>'));
 
@@ -1282,6 +1282,195 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
   );
   await logAdminAction('scan_agent_revoked', 'event', eventId, `[Par: ${req.adminSession.email}] Agent ${agentId} révoqué`);
   res.redirect(303, '/admin/billetterie/' + eventId);
+});
+
+  // ==========================================
+// BLOC 6 : PAGE PUBLIQUE D'INVITATION
+// ==========================================
+router.get('/invitation/:token', async (req, res) => {
+  noStore(res);
+  try {
+    const token = String(req.params.token);
+    if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
+    
+    const r = await pool.query(
+      `SELECT * FROM events WHERE invitation_token = $1 AND is_private = true AND status IN ('published', 'closed')`,
+      [token]
+    );
+    const ev = r.rows[0];
+    if (!ev) return res.status(404).send(msgPage('Lien invalide', '<p>Ce lien d\'invitation n\'existe pas ou n\'est plus valide.</p>'));
+
+    const expTime = new Date(ev.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+    if (Date.now() > expTime) {
+      return res.status(410).send(msgPage('Événement terminé', '<p>Cet événement est terminé.</p>'));
+    }
+
+    const countRes = await pool.query(
+      `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders 
+       WHERE event_id = $1 AND order_type = 'invitation'`,
+      [ev.id]
+    );
+    const totalInvited = countRes.rows[0].n;
+    const quota = ev.invitation_quota || 0;
+    const remaining = Math.max(quota - totalInvited, 0);
+
+    const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
+
+    let form;
+    if (remaining <= 0) {
+      form = `<div style="background:#fef2f2; border:1px solid #fecaca; padding:20px; border-radius:12px; text-align:center;">
+        <p style="color:#991b1b; font-weight:bold; margin:0;">🚫 Toutes les invitations ont été distribuées</p>
+      </div>`;
+    } else {
+      form = `
+        <div style="background:#fef3c7; padding:12px; border-radius:8px; margin-bottom:15px; text-align:center;">
+          <p style="margin:0; font-size:14px; color:#92400e;">🎟️ <strong>${remaining}</strong> invitation(s) restante(s)</p>
+        </div>
+        <form method="POST" action="/invitation/${token}/inscrire">
+          <label>Nom complet *</label>
+          <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont">
+          <label>Téléphone (pour recevoir votre QR code) *</label>
+          <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" autocomplete="tel">
+          <button class="button" type="submit" style="width:100%; margin-top:12px;">Recevoir mon invitation</button>
+        </form>
+      `;
+    }
+
+    res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
+      ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
+      <div style="text-align:center; margin-bottom:15px;">
+        <span style="background:#8b5cf6; color:white; padding:4px 12px; border-radius:20px; font-size:12px; font-weight:bold;">🔒 Sur invitation</span>
+      </div>
+      <h1 style="margin-top:0; text-align:center;">${e(ev.name)}</h1>
+      <p style="text-align:center;">📅 ${e(fmtDate(ev.event_date))}</p>
+      <p style="text-align:center;">📍 ${e(ev.venue)}</p>
+      ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
+      ${err}
+      ${form}
+    </section>`, null));
+  } catch (err) { 
+    console.error(err); 
+    res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); 
+  }
+});
+
+// --- INSCRIPTION INVITÉ ---
+router.post('/invitation/:token/inscrire', async (req, res) => {
+  const back = (m) => res.redirect(303, `/invitation/${req.params.token}?err=${encodeURIComponent(m)}`);
+  if (!(await takeRateLimit('invite_' + clientIp(req), 10, 15 * 60 * 1000))) {
+    return back('Trop de tentatives. Réessayez dans quelques minutes.');
+  }
+
+  const fullName = String(req.body.full_name || '').trim().slice(0, 150);
+  const phone = String(req.body.phone || '').replace(/[^\d]/g, '').slice(0, 20);
+
+  if (fullName.length < 2) return back('Veuillez entrer votre nom complet.');
+  if (!/^01[0-9]{8}$/.test(phone)) return back('Numéro de téléphone invalide (ex: 0196579102).');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['invitation-' + req.params.token]);
+
+    const evRes = await client.query(
+      `SELECT * FROM events WHERE invitation_token = $1 AND is_private = true AND status IN ('published', 'closed') FOR UPDATE`,
+      [req.params.token]
+    );
+    const ev = evRes.rows[0];
+    if (!ev) { await client.query('ROLLBACK'); return back('Lien invalide.'); }
+
+    const expTime = new Date(ev.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+    if (Date.now() > expTime) { await client.query('ROLLBACK'); return back('Événement terminé.'); }
+
+    const existing = await client.query(
+      `SELECT id FROM ticket_orders 
+       WHERE event_id = $1 AND buyer_phone = $2 AND order_type = 'invitation' LIMIT 1`,
+      [ev.id, phone]
+    );
+    if (existing.rows.length) {
+      await client.query('ROLLBACK');
+      return back('Ce numéro est déjà enregistré pour cet événement. Si vous n\'avez pas reçu votre QR code, contactez l\'organisateur.');
+    }
+
+    const countRes = await client.query(
+      `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
+      [ev.id]
+    );
+    if (countRes.rows[0].n >= (ev.invitation_quota || 0)) {
+      await client.query('ROLLBACK');
+      return back('Toutes les invitations ont été distribuées.');
+    }
+
+    const orderCode = newCode(4);
+    const accessToken = newCode(24);
+    const orderRes = await client.query(
+      `INSERT INTO ticket_orders (order_code, event_id, buyer_name, buyer_email, buyer_phone, quantity, amount, status, access_token, paid_at, order_type)
+       VALUES ($1, $2, $3, $4, $5, 1, 0, 'paid', $6, NOW(), 'invitation')
+       RETURNING id`,
+      [orderCode, ev.id, fullName, '', phone, accessToken]
+    );
+
+    const ticketCode = 'TM-' + newCode(10);
+    await client.query(
+      `INSERT INTO tickets (order_id, event_id, ticket_code, category_id) VALUES ($1, $2, $3, NULL)`,
+      [orderRes.rows[0].id, ev.id, ticketCode]
+    );
+
+    await client.query('COMMIT');
+    res.redirect(303, `/invitation/succes/${accessToken}`);
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('invitation error:', err);
+    back('Erreur technique, veuillez réessayer.');
+  } finally { client.release(); }
+});
+
+// --- PAGE SUCCÈS INVITATION (QR CODE) ---
+router.get('/invitation/succes/:accessToken', async (req, res) => {
+  noStore(res);
+  try {
+    const token = String(req.params.accessToken);
+    if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
+
+    const r = await pool.query(
+      `SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue 
+       FROM ticket_orders o JOIN events ev ON ev.id = o.event_id 
+       WHERE o.access_token = $1 AND o.status = 'paid' AND o.order_type = 'invitation'`,
+      [token]
+    );
+    const o = r.rows[0];
+    if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune invitation trouvée pour ce lien.</p>'));
+
+    const t = await pool.query(`SELECT * FROM tickets WHERE order_id = $1 ORDER BY id`, [o.id]);
+    const items = [];
+    for (const tk of t.rows) {
+      const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+      items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${tk.status === 'used' ? 'opacity:.55;' : ''}">
+        <h3 style="margin:0 0 6px;">Votre invitation</h3>
+        <img src="${qr}" alt="QR code" width="240" height="240" style="max-width:100%;height:auto;">
+        <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
+        <p style="margin:0;font-weight:bold;color:${tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p>
+      </div>`);
+    }
+
+    res.send(page("Mon invitation", `<section style="max-width:420px;margin:20px auto;text-align:center;">
+      <h1 style="font-size:22px;">🎉 Inscription confirmée !</h1>
+      <p>Votre invitation pour <strong>${e(o.event_name)}</strong> est enregistrée.</p>
+      <p style="font-size:14px;color:#64748b;">📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)}</p>
+
+      <div style="background:#fef3c7;padding:12px;border-radius:8px;margin:15px 0;font-size:13px;text-align:left;">
+        ⚠️ <strong>Enregistrez cette page ou faites une capture d'écran.</strong> 
+        C'est votre seule preuve d'inscription. Le QR code n'est valable qu'une seule fois.
+      </div>
+
+      ${items.join('')}
+
+      <a href="/invitation/succes/${token}" class="button" style="margin-top:10px;">📥 Retrouver ma page</a>
+    </section>`, null));
+  } catch (err) { 
+    console.error(err); 
+    res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); 
+  }
 });
   return router;
 };
