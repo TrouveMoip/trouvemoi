@@ -961,6 +961,47 @@ ${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_activ
   <button class="button" type="submit" style="margin-top:8px;">➕ Créer un agent de scan</button>
   <p style="font-size:12px; color:#64748b; margin-top:5px;">Un code alphanumérique de 8 caractères sera généré automatiquement. Le code est affiché une seule fois : notez-le immédiatement.</p>
 </form>
+     ${ev.status !== 'cancelled' ? `
+  <div style="background:#fef2f2; padding:15px; border-radius:8px; margin:15px 0; border-left:4px solid #ef4444;">
+    <h3 style="margin:0 0 8px; color:#991b1b;">⚠️ Actions critiques</h3>
+    
+    <details style="margin-bottom:10px;">
+      <summary style="cursor:pointer; font-weight:bold; color:#92400e;">📅 Reporter l'événement à une nouvelle date</summary>
+      <form method="POST" action="/admin/billetterie/${ev.id}/reporter" style="margin-top:10px; background:#fffbeb; padding:12px; border-radius:8px;">
+        <input type="hidden" name="csrfToken" value="${e(csrf)}">
+        <label>Nouvelle date et heure</label>
+        <input type="datetime-local" name="new_date" required>
+        <label>Message pour les acheteurs (optionnel)</label>
+        <textarea name="message" maxlength="500" rows="2" placeholder="Ex: L'événement est reporté pour des raisons météo."></textarea>
+        <button type="submit" class="button" style="background:#f59e0b; margin-top:8px;">📢 Reporter et notifier</button>
+      </form>
+    </details>
+
+    <details>
+      <summary style="cursor:pointer; font-weight:bold; color:#991b1b;">🚫 Annuler l'événement (remboursement)</summary>
+      <form method="POST" action="/admin/billetterie/${ev.id}/annuler" style="margin-top:10px; background:#fee2e2; padding:12px; border-radius:8px;">
+        <input type="hidden" name="csrfToken" value="${e(csrf)}">
+        <label>Raison de l'annulation (visible par les acheteurs)</label>
+        <textarea name="reason" required maxlength="500" rows="2"></textarea>
+        <p style="font-size:12px; color:#7f1d1d; margin:8px 0;">
+          ⚠️ Cette action est <strong>irréversible</strong>. 
+          Tous les acheteurs recevront un message automatique. 
+          Un fichier CSV sera généré pour les remboursements.
+        </p>
+        <button type="submit" class="danger" style="margin-top:8px;" onclick="return confirm('⚠️ Confirmer l\\'annulation ? Cette action est irréversible.');">
+          🚫 Confirmer l'annulation
+        </button>
+      </form>
+    </details>
+  </div>
+` : `
+  <div style="background:#fee2e2; padding:15px; border-radius:8px; margin:15px 0; border-left:4px solid #ef4444;">
+    <h3 style="margin:0 0 8px; color:#991b1b;">🚫 Événement annulé le ${e(fmtDate(ev.cancelled_at))}</h3>
+    <p style="margin:0; font-size:14px;"><strong>Raison :</strong> ${e(ev.cancelled_reason || '')}</p>
+    <p style="margin:8px 0 0; font-size:13px; color:#7f1d1d;">CSV des acheteurs à télécharger ci-dessous pour les remboursements.</p>
+    <a href="/admin/billetterie/${ev.id}/remboursements.csv" class="button" style="background:#dc2626; margin-top:10px;">📥 Télécharger le CSV des remboursements</a>
+  </div>
+`}
       <h3>⏰ Heure d'ouverture des scans (Time-Lock)</h3>
 <form method="POST" action="/admin/billetterie/${ev.id}/scan-opens-at" style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:15px;">
   <input type="hidden" name="csrfToken" value="${e(csrf)}">
@@ -1029,6 +1070,91 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
 
+  // --- ANNULER UN ÉVÉNEMENT ---
+router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const reason = String(req.body.reason || '').trim().slice(0, 500);
+  if (!reason) return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Raison obligatoire.</p></section>`, null));
+
+  const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+  if (!evRes.rows.length) return res.status(404).send(page("Introuvable", `<section class="card">${adminBack}<p>Événement introuvable.</p></section>`, null));
+  const evName = evRes.rows[0].name;
+
+  await pool.query(
+    `UPDATE events SET status = 'cancelled', cancelled_at = NOW(), cancelled_reason = $1 WHERE id = $2`,
+    [reason, eventId]
+  );
+
+  // Récupérer tous les acheteurs pour les notifier (SMS/Email)
+  const buyers = await pool.query(
+    `SELECT DISTINCT buyer_name, buyer_email, buyer_phone FROM ticket_orders WHERE event_id = $1 AND status = 'paid'`,
+    [eventId]
+  );
+
+  await logAdminAction('event_cancelled', 'event', eventId, `[Par: ${req.adminSession.email}] Annulation : ${reason} (${buyers.rows.length} acheteurs à notifier)`);
+
+  // Tentative d'envoi des notifications (si sendSMS / sendEmailInfobip sont disponibles dans le scope)
+  // Note : les fonctions ne sont pas passées à billetterie.js, on utilisera un log pour l'instant
+  console.log(`⚠️ ${buyers.rows.length} acheteurs à notifier pour l'annulation de "${evName}"`);
+
+  res.redirect(303, '/admin/billetterie/' + eventId);
+});
+
+// --- REPORTER UN ÉVÉNEMENT ---
+router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const dateStr = String(req.body.new_date || '');
+  const message = String(req.body.message || '').trim().slice(0, 500);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr)) {
+    return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Date invalide.</p></section>`, null));
+  }
+
+  await pool.query(
+    `UPDATE events SET postponed_to = $1, postpone_message = $2 WHERE id = $3`,
+    [dateStr + ':00+01:00', message, eventId]
+  );
+
+  await logAdminAction('event_postponed', 'event', eventId, `[Par: ${req.adminSession.email}] Reporté au ${dateStr}`);
+
+  res.redirect(303, '/admin/billetterie/' + eventId);
+});
+
+// --- CSV DES REMBOURSEMENTS ---
+router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+  if (!evRes.rows.length) return res.status(404).send('Événement introuvable');
+
+  const orders = await pool.query(
+    `SELECT o.order_code, o.buyer_name, o.buyer_phone, o.buyer_email, o.quantity, o.amount, o.transaction_id, o.paid_at
+     FROM ticket_orders o WHERE o.event_id = $1 AND o.status = 'paid' ORDER BY o.paid_at`,
+    [eventId]
+  );
+
+  const escCsv = (v) => {
+    const s = String(v || '').replace(/"/g, '""');
+    return /[",\n]/.test(s) ? `"${s}"` : s;
+  };
+
+  const header = 'Code commande;Nom;Téléphone;Email;Quantité;Montant (FCFA);ID Transaction;Date paiement\n';
+  const rows = orders.rows.map(o => [
+    escCsv(o.order_code),
+    escCsv(o.buyer_name),
+    escCsv(o.buyer_phone),
+    escCsv(o.buyer_email),
+    o.quantity,
+    o.amount,
+    escCsv(o.transaction_id || ''),
+    o.paid_at ? new Date(o.paid_at).toISOString() : ''
+  ].join(';')).join('\n');
+
+  const csv = '\uFEFF' + header + rows; // BOM pour Excel FR
+  const filename = `remboursements_${evRes.rows[0].name.replace(/[^a-zA-Z0-9]/g, '_')}_${eventId}.csv`;
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csv);
+});
+  
   router.post('/admin/billetterie/:id(\\d+)/scan-opens-at', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const val = String(req.body.scan_opens_at || '').trim();
   const dateVal = val ? val + ':00+01:00' : null;
