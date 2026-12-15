@@ -481,6 +481,55 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
 
+  // ==========================================
+// GESTION DES CATÉGORIES DE TICKETS
+// ==========================================
+router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const name = String(req.body.name || '').trim().slice(0, 100);
+  const price = parseInt(req.body.price, 10);
+  const quantityTotal = parseInt(req.body.quantity_total, 10);
+  const color = String(req.body.color || '#2563eb').slice(0, 20);
+  const description = String(req.body.description || '').trim().slice(0, 500);
+
+  if (!name || !(price >= 0) || !(quantityTotal >= 1)) {
+    return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Champs invalides.</p></section>`, null));
+  }
+
+  try {
+    await pool.query(
+      `INSERT INTO ticket_categories (event_id, name, price, quantity_total, color, description)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [eventId, name, price, quantityTotal, color, description]
+    );
+    await logAdminAction('ticket_category_created', 'event', eventId, `[Par: ${req.adminSession.email}] Catégorie "${name}" (${price} F, ${quantityTotal} places)`);
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  } catch (err) {
+    console.error('Erreur création catégorie:', err);
+    res.status(500).send(page("Erreur", `<section class="card">${adminBack}<p>Erreur technique.</p></section>`, null));
+  }
+});
+
+router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const catId = parseInt(req.params.catId, 10);
+  try {
+    // On vérifie qu'aucun ticket n'a encore été vendu dans cette catégorie
+    const check = await pool.query(`SELECT quantity_sold FROM ticket_categories WHERE id = $1 AND event_id = $2`, [catId, eventId]);
+    if (!check.rows.length) {
+      return res.redirect(303, '/admin/billetterie/' + eventId);
+    }
+    if (check.rows[0].quantity_sold > 0) {
+      return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>❌ Impossible de supprimer : des tickets ont déjà été vendus dans cette catégorie.</p></section>`, null));
+    }
+    await pool.query(`DELETE FROM ticket_categories WHERE id = $1 AND event_id = $2`, [catId, eventId]);
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  } catch (err) {
+    console.error('Erreur suppression catégorie:', err);
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  }
+});
+
   router.post('/admin/billetterie/:id(\\d+)/recuperer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
     const back = (m) => res.status(400).send(page("Récupération", `<section class="card">${adminBack}<p>${e(m)}</p><p><a href="/admin/billetterie/${e(req.params.id)}">Retour</a></p></section>`, null));
     const r = await pool.query(`SELECT * FROM ticket_orders WHERE order_code = $1 AND event_id = $2`, [String(req.body.order_code || '').trim().toUpperCase(), req.params.id]);
