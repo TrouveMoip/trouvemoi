@@ -331,6 +331,7 @@ try {
 // Si c'est bon, on restaure le bouton (il va passer à l'étape 2)
 btn.innerHTML = originalText;
 btn.disabled = false;
+}
 // 👆 FIN DE LA VÉRIFICATION DES DOUBLONS 👆 
         if (step === 2) {
           const city = document.getElementById('city').value;
