@@ -2482,6 +2482,24 @@ await pool.query(`
     
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
+    // --- BLOC 3 : AGENTS DE SCAN SÉCURISÉS ---
+await pool.query(`CREATE TABLE IF NOT EXISTS event_agents (
+  id SERIAL PRIMARY KEY,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  name VARCHAR(150),
+  code VARCHAR(20) UNIQUE NOT NULL,
+  is_active BOOLEAN DEFAULT true,
+  created_by INTEGER REFERENCES admin_users(id),
+  created_at TIMESTAMP DEFAULT NOW(),
+  last_activity_at TIMESTAMP,
+  session_token_hash VARCHAR(64),
+  session_expires_at TIMESTAMP
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_event ON event_agents(event_id)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_code ON event_agents(code)`);
+
+// Session admin : ajout du suivi d'activité pour expiration 5 min
+await pool.query(`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMP`);
     // --- MISE À JOUR DE LA TABLE CONTACT ---
     await pool.query(`ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS pro_id INTEGER`);
     await pool.query(`ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS report_id INTEGER`);
