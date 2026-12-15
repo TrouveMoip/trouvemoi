@@ -713,6 +713,13 @@ async function requireAdmin(req, res, next) {
   req.adminSession = session;
   next();
 }
+function verifyCsrf(req, res, next) {
+  const csrf = req.adminSession?.csrf;
+  if (!csrf || !req.body.csrfToken || !safeEqual(req.body.csrfToken, csrf)) {
+    return res.status(403).send("Erreur CSRF");
+  }
+  next();
+}
 function verifyTotp(secret, token) {
   if (!secret || !token) return false;
   try {
