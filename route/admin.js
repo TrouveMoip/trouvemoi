@@ -1833,5 +1833,84 @@ router.get("/finances", requireAdmin, async (req, res) => {
     res.status(500).send("Erreur lors du calcul des finances. Vérifiez les logs Render.");
   }
 });
+
+  // ==========================================
+// BLOC 7 : EXPORTS CSV (Prospection)
+// ==========================================
+const escCsv = (v) => {
+  const s = String(v == null ? '' : v).replace(/"/g, '""');
+  return /[",\n;]/.test(s) ? `"${s}"` : s;
+};
+
+// --- PAGE /admin/exports ---
+router.get("/exports", requireAdmin, async (req, res) => {
+  const prosCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM professional_applications WHERE status = 'approved'`)).rows[0].n;
+  const clientsCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM client_codes WHERE phone IS NOT NULL AND phone <> ''`)).rows[0].n;
+  const eventsCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM events WHERE status IN ('published','closed','cancelled')`)).rows[0].n;
+  const csrf = getCsrf(req);
+
+  res.send(page("Exports CSV", `
+    <h1 style="text-align:center;">📊 Exports CSV (Prospection)</h1>
+    <p style="text-align:center; color:#64748b; font-size:14px;">Ces fichiers sont générés à la demande à partir de la base de données. Ils sont donc toujours à jour.</p>
+
+    <div style="display:grid; grid-template-columns:1fr; gap:15px; max-width:700px; margin:30px auto;">
+
+      <div class="card" style="border-left:4px solid #2563eb;">
+        <h3 style="margin:0 0 6px;">👤 Pros inscrits (${prosCount})</h3>
+        <p style="font-size:13px; color:#64748b; margin:0 0 12px;">Nom, téléphone, WhatsApp, email, ville, profession, date d'inscription. Idéal pour une campagne SMS/WhatsApp ciblée.</p>
+        <a href="/admin/exports/pros.csv" class="button">📥 Télécharger pros.csv</a>
+      </div>
+
+      <div class="card" style="border-left:4px solid #10b981;">
+        <h3 style="margin:0 0 6px;">🙋 Clients inscrits (${clientsCount})</h3>
+        <p style="font-size:13px; color:#64748b; margin:0 0 12px;">Nom, téléphone, date d'inscription. Uniquement les comptes clients créés sur TrouveMoi.</p>
+        <a href="/admin/exports/clients.csv" class="button">📥 Télécharger clients.csv</a>
+      </div>
+
+      <div class="card" style="border-left:4px solid #f59e0b;">
+        <h3 style="margin:0 0 6px;">🎟️ Participants par événement (${eventsCount} événements)</h3>
+        <p style="font-size:13px; color:#64748b; margin:0 0 12px;">Ouvrez la page d'un événement dans <a href="/admin/billetterie">Billetterie</a> et cliquez sur "Exporter les participants".</p>
+      </div>
+    </div>
+  `, null));
+});
+
+// --- CSV PROS ---
+router.get("/exports/pros.csv", requireAdmin, async (req, res) => {
+  const r = await pool.query(`
+    SELECT full_name, phone, whatsapp_number, contact_email, city, neighborhood, profession, company_name,
+           TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created_at
+    FROM professional_applications
+    WHERE status = 'approved'
+    ORDER BY created_at DESC
+  `);
+  const header = 'Nom;Téléphone;WhatsApp;Email;Ville;Quartier;Profession;Société;Date inscription\n';
+  const rows = r.rows.map(p => [
+    escCsv(p.full_name), escCsv(p.phone), escCsv(p.whatsapp_number), escCsv(p.contact_email),
+    escCsv(p.city), escCsv(p.neighborhood), escCsv(p.profession), escCsv(p.company_name), escCsv(p.created_at)
+  ].join(';')).join('\n');
+  const csv = '\uFEFF' + header + rows;
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="pros_trouvemoi_${new Date().toISOString().slice(0,10)}.csv"`);
+  res.send(csv);
+});
+
+// --- CSV CLIENTS ---
+router.get("/exports/clients.csv", requireAdmin, async (req, res) => {
+  const r = await pool.query(`
+    SELECT full_name, phone, TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') AS created_at
+    FROM client_codes
+    WHERE phone IS NOT NULL AND phone <> ''
+    ORDER BY created_at DESC
+  `);
+  const header = 'Nom;Téléphone;Date inscription\n';
+  const rows = r.rows.map(c => [
+    escCsv(c.full_name), escCsv(c.phone), escCsv(c.created_at)
+  ].join(';')).join('\n');
+  const csv = '\uFEFF' + header + rows;
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="clients_trouvemoi_${new Date().toISOString().slice(0,10)}.csv"`);
+  res.send(csv);
+});
   return router;
 };
