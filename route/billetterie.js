@@ -78,30 +78,101 @@ module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getC
   });
 
   router.get('/billetterie/:id(\\d+)', async (req, res) => {
-    try {
-      const r = await pool.query(`SELECT * FROM events WHERE id = $1 AND status = 'published'`, [req.params.id]);
-      const ev = r.rows[0];
-      if (!ev) return res.status(404).send(msgPage('Événement introuvable', '<p>Cet événement n\'existe pas ou n\'est plus en vente.</p>'));
-      const left = ev.capacity - await soldCount(pool, ev.id);
-      const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
-      const form = left <= 0 ? `<p style="color:#b91c1c;font-weight:bold;">🚫 Complet</p>` : `
+  try {
+    const r = await pool.query(`SELECT * FROM events WHERE id = $1 AND status = 'published'`, [req.params.id]);
+    const ev = r.rows[0];
+    if (!ev) return res.status(404).send(msgPage('Événement introuvable', '<p>Cet événement n\'existe pas ou n\'est plus en vente.</p>'));
+
+    const cats = await pool.query(
+      `SELECT id, name, price, quantity_total, quantity_sold, color, description
+       FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id`, [ev.id]
+    );
+
+    // Calcul des places restantes globales (si pas de catégories, on utilise la capacité de l'événement)
+    let remainingTotal;
+    if (cats.rows.length > 0) {
+      remainingTotal = cats.rows.reduce((sum, c) => sum + (c.quantity_total - c.quantity_sold), 0);
+    } else {
+      remainingTotal = ev.capacity - await soldCount(pool, ev.id);
+    }
+
+    const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
+
+    // Construction des blocs de catégories avec barre de progression
+    let categoriesHtml = '';
+    if (cats.rows.length > 0) {
+      categoriesHtml = cats.rows.map(cat => {
+        const sold = cat.quantity_sold;
+        const total = cat.quantity_total;
+        const remaining = Math.max(total - sold, 0);
+        const percent = total > 0 ? Math.round((sold / total) * 100) : 0;
+        const isSoldOut = remaining <= 0;
+        
+        return `
+          <div style="border:2px solid ${e(cat.color)}; border-radius:12px; padding:15px; margin-bottom:12px; background:${isSoldOut ? '#f3f4f6' : 'white'};">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <strong style="font-size:18px; color:${e(cat.color)};">${e(cat.name)}</strong>
+              <strong style="font-size:18px;">${e(fmtMoney(cat.price))}</strong>
+            </div>
+            ${cat.description ? `<p style="font-size:13px; color:#64748b; margin:4px 0;">${e(cat.description)}</p>` : ''}
+            
+            <!-- Barre de progression -->
+            <div style="background:#e2e8f0; border-radius:20px; height:14px; overflow:hidden; margin:10px 0;">
+              <div style="width:${percent}%; height:100%; background:linear-gradient(90deg, #10b981, #059669); border-radius:20px; transition:width 0.5s;"></div>
+            </div>
+            <p style="font-size:13px; color:#475569; margin:5px 0;">
+              <strong style="color:#10b981;">${percent}%</strong> vendus · 
+              ${isSoldOut ? '<strong style="color:#ef4444;">🚫 Complet</strong>' : `<strong>${remaining}</strong> place(s) restante(s)`}
+            </p>
+            
+            ${!isSoldOut ? `
+              <button type="button" onclick="selectCategory(${cat.id}, '${e(cat.name)}', ${cat.price})" style="width:100%; padding:12px; background:${e(cat.color)}; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer; margin-top:8px;">
+                Choisir cette catégorie
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Formulaire d'achat (caché au début, s'affiche après choix de catégorie)
+    const form = remainingTotal <= 0 ? `<p style="color:#b91c1c;font-weight:bold;">🚫 Complet</p>` : `
+      <div id="purchaseForm" style="display:none; margin-top:20px; padding:20px; background:#f8fafc; border-radius:12px;">
+        <h3 id="selectedCategoryLabel" style="margin-top:0;"></h3>
         <form method="POST" action="/billetterie/${ev.id}/commander">
+          <input type="hidden" name="category_id" id="category_id_input" value="">
           <label>Nom complet</label><input name="buyer_name" required maxlength="100" autocomplete="name">
           <label>Téléphone</label><input name="buyer_phone" required maxlength="20" inputmode="tel" autocomplete="tel">
           <label>Email (pour retrouver vos billets)</label><input name="buyer_email" type="email" required maxlength="120" autocomplete="email">
-          <label>Nombre de billets (max ${Math.min(MAX_QTY, left)})</label><input name="quantity" type="number" min="1" max="${Math.min(MAX_QTY, left)}" value="1" required>
+          <label>Nombre de billets (max ${MAX_QTY})</label><input name="quantity" type="number" min="1" max="${MAX_QTY}" value="1" required>
           <button class="button" type="submit" style="margin-top:12px;">Continuer vers le paiement</button>
-        </form>`;
-      res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
-        ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
-        <h1 style="margin-top:0;">${e(ev.name)}</h1>
-        <p>📅 ${e(fmtDate(ev.event_date))}</p><p>📍 ${e(ev.venue)}</p>
-        ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
-        <p>🎟️ Prix : <strong>${e(fmtMoney(ev.ticket_price))}</strong> / billet · Places restantes : <strong>${Math.max(left, 0)}</strong></p>
-        ${err}${form}</section>`, null, { canonical: '/billetterie/' + ev.id }));
-    } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
-  });
+        </form>
+      </div>
+    `;
 
+    res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
+      ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
+      <h1 style="margin-top:0;">${e(ev.name)}</h1>
+      <p>📅 ${e(fmtDate(ev.event_date))}</p><p>📍 ${e(ev.venue)}</p>
+      ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
+      
+      ${categoriesHtml ? `<h3>🎟️ Choisissez votre catégorie</h3>${categoriesHtml}` : `<p>🎟️ Prix : <strong>${e(fmtMoney(ev.ticket_price))}</strong> / billet · Places restantes : <strong>${Math.max(remainingTotal, 0)}</strong></p>`}
+      
+      ${err}
+      ${form}
+    </section>
+    
+    <script>
+      function selectCategory(id, name, price) {
+        document.getElementById('category_id_input').value = id;
+        document.getElementById('selectedCategoryLabel').innerHTML = '🎟️ Catégorie sélectionnée : <strong>' + name + '</strong> — ' + price.toLocaleString('fr-FR') + ' FCFA';
+        document.getElementById('purchaseForm').style.display = 'block';
+        document.getElementById('purchaseForm').scrollIntoView({ behavior: 'smooth' });
+      }
+    </script>
+    `, null, { canonical: '/billetterie/' + ev.id }));
+  } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
+});
   router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
     const back = (m) => res.redirect(303, `/billetterie/${req.params.id}?err=${encodeURIComponent(m)}`);
     if (!(await takeRateLimit('ticket_order_' + clientIp(req), 8, 15 * 60 * 1000))) return back('Trop de tentatives. Réessayez dans quelques minutes.');
