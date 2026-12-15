@@ -2441,7 +2441,7 @@ await pool.query(`
     token_hash CHAR(64) UNIQUE NOT NULL,
     pro_id INTEGER NOT NULL
       REFERENCES professional_applications(id)
-      ON DELETE CASCADE,
+      ON DELETE CASCADE, 
     expires_at TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     revoked_at TIMESTAMPTZ
