@@ -1225,7 +1225,41 @@ router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requ
   res.set('Content-Disposition', `attachment; filename="${filename}"`);
   res.send(csv);
 });
-  
+
+  // --- CSV DES PARTICIPANTS D'UN ÉVÉNEMENT ---
+router.get('/admin/billetterie/:id(\\d+)/participants.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+  if (!evRes.rows.length) return res.status(404).send('Événement introuvable');
+
+  const orders = await pool.query(
+    `SELECT o.buyer_name, o.buyer_phone, o.buyer_email, o.quantity, o.amount, o.order_type, o.order_code,
+            TO_CHAR(o.paid_at, 'YYYY-MM-DD HH24:MI') AS paid_at,
+            (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS entered
+     FROM ticket_orders o
+     WHERE o.event_id = $1 AND o.status = 'paid'
+     ORDER BY o.paid_at`,
+    [eventId]
+  );
+
+  const escCsv = (v) => {
+    const s = String(v == null ? '' : v).replace(/"/g, '""');
+    return /[",\n;]/.test(s) ? `"${s}"` : s;
+  };
+
+  const header = 'Nom;Téléphone;Email;Quantité;Montant (FCFA);Type;Code commande;Date paiement;Entré (O/N)\n';
+  const rows = orders.rows.map(o => [
+    escCsv(o.buyer_name), escCsv(o.buyer_phone), escCsv(o.buyer_email), o.quantity, o.amount,
+    o.order_type === 'invitation' ? 'Invitation' : 'Achat', escCsv(o.order_code),
+    escCsv(o.paid_at), o.entered > 0 ? 'Oui' : 'Non'
+  ].join(';')).join('\n');
+
+  const csv = '\uFEFF' + header + rows;
+  const safeName = evRes.rows[0].name.replace(/[^a-zA-Z0-9]/g, '_');
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="participants_${safeName}_${eventId}.csv"`);
+  res.send(csv);
+});
   router.post('/admin/billetterie/:id(\\d+)/scan-opens-at', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const val = String(req.body.scan_opens_at || '').trim();
   const dateVal = val ? val + ':00+01:00' : null;
