@@ -1144,12 +1144,18 @@ router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAd
 
   await logAdminAction('event_cancelled', 'event', eventId, `[Par: ${req.adminSession.email}] Annulation : ${reason} (${buyers.rows.length} acheteurs à notifier)`);
 
-  // Tentative d'envoi des notifications (si sendSMS / sendEmailInfobip sont disponibles dans le scope)
-  // Note : les fonctions ne sont pas passées à billetterie.js, on utilisera un log pour l'instant
-  console.log(`⚠️ ${buyers.rows.length} acheteurs à notifier pour l'annulation de "${evName}"`);
+  // 📧 Envoyer les notifications aux acheteurs
+if (buyers.rows.length > 0) {
+  const notifyResult = await notifyAllBuyers(
+    eventId,
+    `⚠️ Événement annulé : ${evName}`,
+    `L'événement "${evName}" a malheureusement été annulé. Raison : ${reason}. Vous serez remboursé sous 48h. Nous vous prions de nous excuser pour la gêne occasionnée.`
+  );
+  console.log(`📧 Notifications annulation : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
+  await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
+}
 
-  res.redirect(303, '/admin/billetterie/' + eventId);
-});
+res.redirect(303, '/admin/billetterie/' + eventId);
 
 // --- REPORTER UN ÉVÉNEMENT ---
 router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
