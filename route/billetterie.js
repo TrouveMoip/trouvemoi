@@ -820,50 +820,106 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
   // SUPER ADMIN : gestion des événements
   // ==========================================
   router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, res) => {
-    noStore(res);
-    const csrf = getCsrf(req);
-    const evs = await pool.query(`SELECT * FROM events ORDER BY event_date DESC`);
-    const rows = [];
-    for (const ev of evs.rows) {
-      const s = await eventStats(ev.id);
-      rows.push(`<tr><td><a href="/admin/billetterie/${ev.id}">${e(ev.name)}</a></td><td>${e(fmtDate(ev.event_date))}</td><td>${e(ev.status)}</td><td>${s.sold}/${ev.capacity}</td><td>${s.validated}</td><td>${e(fmtMoney(s.revenue))}</td></tr>`);
-    }
-    res.send(page("Billetterie admin", `<section class="card">${adminBack}<h2>🎟️ Billetterie</h2>
-      <div style="overflow-x:auto;"><table style="width:100%;font-size:14px;"><tr><th>Événement</th><th>Date</th><th>Statut</th><th>Vendus</th><th>Entrés</th><th>Recette</th></tr>${rows.join('') || '<tr><td colspan="6">Aucun événement</td></tr>'}</table></div>
-      <h3>Créer un événement</h3>
-      <form method="POST" action="/admin/billetterie/creer" enctype="multipart/form-data">
-        <input type="hidden" name="csrfToken" value="${e(csrf)}">
-        <label>Photo / affiche de l'événement (JPEG, PNG ou WEBP)</label><input name="image" type="file" accept="image/jpeg,image/png,image/webp">
-        <label>Nom</label><input name="name" required maxlength="150">
-        <label>Description</label><textarea name="description" maxlength="1000" rows="3"></textarea>
-        <label>Lieu</label><input name="venue" required maxlength="150">
-        <label>Date et heure (heure du Bénin)</label><input name="event_date" type="datetime-local" required>
-        <label>Prix du billet (FCFA)</label><input name="ticket_price" type="number" min="100" required>
-        <label>Nombre de places</label><input name="capacity" type="number" min="1" max="100000" required>
-        <button class="button" type="submit" style="margin-top:12px;">Créer (brouillon)</button>
-      </form></section>`, null));
-  });
+  noStore(res);
+  const csrf = getCsrf(req);
+  const evs = await pool.query(`SELECT * FROM events ORDER BY event_date DESC`);
+  const rows = [];
+  for (const ev of evs.rows) {
+    const s = await eventStats(ev.id);
+    const typeBadge = ev.is_private 
+      ? '<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:11px;">🔒 PRIVÉ</span>' 
+      : '<span style="background:#10b981;color:white;padding:2px 8px;border-radius:4px;font-size:11px;">🌐 PUBLIC</span>';
+    rows.push(`<tr><td><a href="/admin/billetterie/${ev.id}">${e(ev.name)}</a> ${typeBadge}</td><td>${e(fmtDate(ev.event_date))}</td><td>${e(ev.status)}</td><td>${s.sold}/${ev.capacity}</td><td>${s.validated}</td><td>${e(fmtMoney(s.revenue))}</td></tr>`);
+  }
+  res.send(page("Billetterie admin", `<section class="card">${adminBack}<h2>🎟️ Billetterie</h2>
+    <div style="overflow-x:auto;"><table style="width:100%;font-size:14px;"><tr><th>Événement</th><th>Date</th><th>Statut</th><th>Vendus</th><th>Entrés</th><th>Recette</th></tr>${rows.join('') || '<tr><td colspan="6">Aucun événement</td></tr>'}</table></div>
+    
+    <h3>Créer un événement</h3>
+    <form method="POST" action="/admin/billetterie/creer" enctype="multipart/form-data">
+      <input type="hidden" name="csrfToken" value="${e(csrf)}">
+      
+      <label>Type d'événement</label>
+      <div style="display:flex;gap:15px;margin-bottom:12px;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;">
+          <input type="radio" name="is_private" value="false" checked onchange="toggleEventType()"> 🌐 Public (payant, visible sur /billetterie)
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;">
+          <input type="radio" name="is_private" value="true" onchange="toggleEventType()"> 🔒 Privé (gratuit, sur invitation uniquement)
+        </label>
+      </div>
+      
+      <label>Photo / affiche de l'événement (JPEG, PNG ou WEBP)</label><input name="image" type="file" accept="image/jpeg,image/png,image/webp">
+      <label>Nom</label><input name="name" required maxlength="150">
+      <label>Description</label><textarea name="description" maxlength="1000" rows="3"></textarea>
+      <label>Lieu</label><input name="venue" required maxlength="150">
+      <label>Date et heure (heure du Bénin)</label><input name="event_date" type="datetime-local" required>
+      
+      <div id="publicFields">
+        <label>Prix du billet (FCFA)</label><input name="ticket_price" type="number" min="100" value="1000">
+        <label>Nombre de places à vendre</label><input name="capacity" type="number" min="1" max="100000" value="100">
+      </div>
+      
+      <div id="privateFields" style="display:none;">
+        <label>Quota d'invitations (nombre max d'invités)</label><input name="invitation_quota" type="number" min="1" max="10000" value="100">
+        <p style="font-size:12px;color:#64748b;">Les invitations sont gratuites. Un lien unique sera généré pour que les invités s'inscrivent.</p>
+      </div>
+      
+      <button class="button" type="submit" style="margin-top:12px;">Créer (brouillon)</button>
+    </form>
+    
+    <script>
+      function toggleEventType() {
+        var isPrivate = document.querySelector('input[name="is_private"]:checked').value === 'true';
+        document.getElementById('publicFields').style.display = isPrivate ? 'none' : 'block';
+        document.getElementById('privateFields').style.display = isPrivate ? 'block' : 'none';
+      }
+    </script>
+    </section>`, null));
+});
 
   router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.single('image'), verifyCsrf, async (req, res) => {
-    const name = String(req.body.name || '').trim().slice(0, 150);
-    const venue = String(req.body.venue || '').trim().slice(0, 150);
-    const description = String(req.body.description || '').trim().slice(0, 1000);
-    const price = parseInt(req.body.ticket_price, 10);
-    const cap = parseInt(req.body.capacity, 10);
-    const dateStr = String(req.body.event_date || '');
-    if (!name || !venue || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr) || !(price >= 100) || !(cap >= 1)) return res.status(400).send(page("Erreur", `<section class="card"><p>Champs invalides.</p>${adminBack}</section>`, null));
-    let imageUrl = null;
-    if (req.file) {
-      try { imageUrl = (await uploadToCloudinary(req.file.buffer, 'trouvemoi/evenements', `event_${Date.now()}_${newCode(4)}`)).secure_url; }
-      catch (err) { return res.status(400).send(page("Erreur", `<section class="card"><p>Photo refusée : ${e(err.message)}</p>${adminBack}</section>`, null)); }
+  const name = String(req.body.name || '').trim().slice(0, 150);
+  const venue = String(req.body.venue || '').trim().slice(0, 150);
+  const description = String(req.body.description || '').trim().slice(0, 1000);
+  const isPrivate = String(req.body.is_private) === 'true';
+  const dateStr = String(req.body.event_date || '');
+  
+  if (!name || !venue || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr)) {
+    return res.status(400).send(page("Erreur", `<section class="card"><p>Champs invalides.</p>${adminBack}</section>`, null));
+  }
+  
+  let price, cap, invitationToken = null;
+  
+  if (isPrivate) {
+    const quota = parseInt(req.body.invitation_quota, 10);
+    if (!(quota >= 1)) {
+      return res.status(400).send(page("Erreur", `<section class="card"><p>Quota d'invitations invalide.</p>${adminBack}</section>`, null));
     }
-    const r = await pool.query(
-      `INSERT INTO events (name, description, venue, event_date, ticket_price, capacity, organizer_token, image_url) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [name, description, venue, dateStr + ':00+01:00', price, cap, newCode(24), imageUrl]);
-    await logAdminAction('event_created', 'event', r.rows[0].id, `[Par: ${req.adminSession.email}] ${name}`);
-    res.redirect(303, '/admin/billetterie/' + r.rows[0].id);
-  });
-
+    price = 0;
+    cap = quota;
+    invitationToken = newCode(24);
+  } else {
+    price = parseInt(req.body.ticket_price, 10);
+    cap = parseInt(req.body.capacity, 10);
+    if (!(price >= 100) || !(cap >= 1)) {
+      return res.status(400).send(page("Erreur", `<section class="card"><p>Prix ou capacité invalide.</p>${adminBack}</section>`, null));
+    }
+  }
+  
+  let imageUrl = null;
+  if (req.file) {
+    try { imageUrl = (await uploadToCloudinary(req.file.buffer, 'trouvemoi/evenements', `event_${Date.now()}_${newCode(4)}`)).secure_url; }
+    catch (err) { return res.status(400).send(page("Erreur", `<section class="card"><p>Photo refusée : ${e(err.message)}</p>${adminBack}</section>`, null)); }
+  }
+  
+  const r = await pool.query(
+    `INSERT INTO events (name, description, venue, event_date, ticket_price, capacity, organizer_token, image_url, is_private, invitation_quota, invitation_token) 
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+    [name, description, venue, dateStr + ':00+01:00', price, cap, newCode(24), imageUrl, isPrivate, isPrivate ? cap : 0, invitationToken]
+  );
+  await logAdminAction('event_created', 'event', r.rows[0].id, `[Par: ${req.adminSession.email}] ${name} (${isPrivate ? 'privé' : 'public'})`);
+  res.redirect(303, '/admin/billetterie/' + r.rows[0].id);
+});
   router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, async (req, res) => {
     noStore(res);
     const csrf = getCsrf(req);
