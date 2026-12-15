@@ -384,11 +384,17 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
           .then(function(r){ if (r.redirected || r.status === 401 || r.status === 403) throw new Error('session'); return r.json(); });
       }
       function verify(code) {
-        if (busy) return; busy = true;
-        post('/admin/scanner/verify', { code: code, event_id: ev.value }).then(function(d){
-          if (d.result === 'valid') show('ok', '✅ ENTRÉE VALIDE', d.buyer + ' · Billet ' + d.n + '/' + d.total);
-          else if (d.result === 'duplicate') show('dup', '❌ DÉJÀ UTILISÉ', 'Scanné le ' + d.used_at);
-          else show('bad', '🚫 BILLET INVALIDE', 'Code inconnu ou autre événement');
+  if (busy) return; busy = true;
+  post('/admin/scanner/verify', { 
+    code: code, 
+    event_id: ev.value,
+    device_info: navigator.userAgent || 'unknown',
+    location: '' 
+  }).then(function(d){
+    if (d.result === 'valid') show('ok', '✅ ENTRÉE VALIDE', d.buyer + ' · Billet ' + d.n + '/' + d.total);
+    else if (d.result === 'duplicate') show('dup', '❌ DÉJÀ UTILISÉ', 'Scanné le ' + d.used_at);
+    else if (d.result === 'too_early') show('err', '⏰ TROP TÔT', d.message || 'Le scan n\'est pas encore ouvert');
+    else show('bad', '🚫 BILLET INVALIDE', 'Code inconnu ou autre événement');
           if (d.stats) document.getElementById('stats').textContent = d.stats.validated + ' entrées validées sur ' + d.stats.sold + ' billets vendus';
         }).catch(function(err){ show('err', err.message === 'session' ? 'Session expirée, reconnectez-vous' : 'Erreur réseau, réessayez'); })
           .then(function(){ setTimeout(function(){ busy = false; }, 1200); });
