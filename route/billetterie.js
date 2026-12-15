@@ -1181,7 +1181,7 @@ const dateFmt = new Date(dateStr).toLocaleDateString('fr-FR', { dateStyle: 'full
 const notifyResult = await notifyAllBuyers(
   eventId,
   `📅 Événement reporté : ${evName}`,
-  `L'événement "${evName}" a été reporté au ${dateFmt}. Vos billets restent valides. ${message ? 'Message de l\'organisateur : ' + message : ''}`
+  `L'événement "${evName}" a été reporté au ${dateFmt}. Vos billets restent valides. ${message ? 'Message de l'organisateur : ' + message : ''}`
 );
 console.log(`📧 Notifications report : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
 await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
