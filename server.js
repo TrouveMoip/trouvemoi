@@ -2512,6 +2512,12 @@ await pool.query(`
     
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
+    // ---ÉVÉNEMENTS PRIVÉS + INVITATIONS ---
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_quota INTEGER DEFAULT 0`);
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_token VARCHAR(64)`);
+await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_invitation_token ON events(invitation_token) WHERE invitation_token IS NOT NULL`);
+await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS order_type VARCHAR(20) DEFAULT 'purchase'`);
     // --- BLOC 3 : AGENTS DE SCAN SÉCURISÉS ---
 await pool.query(`CREATE TABLE IF NOT EXISTS event_agents (
   id SERIAL PRIMARY KEY,
