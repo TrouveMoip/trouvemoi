@@ -1156,7 +1156,8 @@ if (buyers.rows.length > 0) {
 }
 
 res.redirect(303, '/admin/billetterie/' + eventId);
-
+}); 
+  
 // --- REPORTER UN ÉVÉNEMENT ---
 router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
