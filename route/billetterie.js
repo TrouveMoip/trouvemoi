@@ -434,6 +434,40 @@ module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getC
       <form method="POST" action="/admin/billetterie/${ev.id}/recuperer"><input type="hidden" name="csrfToken" value="${e(csrf)}">
         <input name="order_code" placeholder="Numéro de commande" required><input name="transaction_id" placeholder="ID transaction Kkiapay" required>
         <button class="button" type="submit">Vérifier et émettre les billets</button></form>
+      <h3>🎟️ Catégories de tickets</h3>
+${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id`, [ev.id])).rows.map(cat => `
+  <div style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:8px; border-left:4px solid ${e(cat.color)};">
+    <strong>${e(cat.name)}</strong> — ${e(fmtMoney(cat.price))} · ${cat.quantity_sold}/${cat.quantity_total} vendus
+    <form method="POST" action="/admin/billetterie/${ev.id}/categories/${cat.id}/supprimer" style="display:inline; float:right;">
+      <input type="hidden" name="csrfToken" value="${e(csrf)}">
+      <button type="submit" style="background:#ef4444; color:white; border:none; padding:4px 8px; border-radius:6px; cursor:pointer;" onclick="return confirm('Supprimer cette catégorie ?');">🗑️</button>
+    </form>
+  </div>
+`).join('') || '<p style="color:#64748b;">Aucune catégorie. Créez-en une ci-dessous.</p>'}
+
+<h3>➕ Ajouter une catégorie</h3>
+<form method="POST" action="/admin/billetterie/${ev.id}/categories" style="background:#f8fafc; padding:15px; border-radius:8px;">
+  <input type="hidden" name="csrfToken" value="${e(csrf)}">
+  <label>Nom de la catégorie (ex: VIP, Standard, Étudiant)</label>
+  <input name="name" required maxlength="100">
+  <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+    <div>
+      <label>Prix (FCFA)</label>
+      <input name="price" type="number" min="0" required>
+    </div>
+    <div>
+      <label>Nombre de places</label>
+      <input name="quantity_total" type="number" min="1" required>
+    </div>
+  </div>
+  <label>Couleur (hex)</label>
+  <input name="color" type="color" value="#2563eb" style="width:60px; height:40px;">
+  <label>Description (optionnel)</label>
+  <textarea name="description" maxlength="500" rows="2"></textarea>
+  <button class="button" type="submit" style="margin-top:10px;">Créer la catégorie</button>
+</form>
+
+<h3>Commandes (200 dernières)</h3>
       <h3>Commandes (200 dernières)</h3>
       <div style="overflow-x:auto;"><table style="width:100%;font-size:13px;"><tr><th>Code</th><th>Client</th><th>Qté</th><th>Montant</th><th>Statut</th><th>Transaction</th></tr>${orderRows || '<tr><td colspan="6">Aucune commande</td></tr>'}</table></div>
       </section>`, null));
