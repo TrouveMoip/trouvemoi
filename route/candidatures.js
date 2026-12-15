@@ -468,41 +468,41 @@ btn.disabled = false;
         document.getElementById('neighborhood-other-block').style.display = (this.value === 'Autre') ? 'block' : 'none';
       });
 
-      async function demanderCodePro() {
-        const phone = document.getElementById('input_phone').value;
-        if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Entrez un numéro valide (ex: 0194010345)"); return; }
-        
-       const captcha = tmCaptchaToken();
-if (!captcha) { alert("Cochez la case « Je ne suis pas un robot »."); return; }
+      async function demanderCodePro(event) {
+  const phone = document.getElementById('input_phone').value;
+  if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Entrez un numéro valide (ex: 0194010345)"); return; }
+  
+  const captcha = tmCaptchaToken();
+  if (!captcha) { alert("Cochez la case « Je ne suis pas un robot »."); return; }
 
-const btn = event.target;
-btn.innerText = "..."; btn.disabled = true;
-        
-        try {
-          const res = await fetch('/api/send-otp', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-           body: JSON.stringify({ 
-           phone: phone, 
-           email: document.getElementById('contact_email') ? document.getElementById('contact_email').value : "", 
-           recaptcha: captcha 
-           })
-          });
-          const data = await res.json();
-          if (data.ok) {
-            showSuccess("Code envoyé !", "Vérifiez vos SMS.");
-            document.getElementById('otp-block').style.display = 'block';
-            btn.innerText = "Renvoyer";
-          } else {
-            alert(data.error || "Erreur d'envoi.");
-            btn.innerText = "Recevoir";
-          }
-        } catch(e) {
-          alert("Erreur réseau.");
-          btn.innerText = "Recevoir";
-        }
-       tmCaptchaReset();
-  btn.disabled = false;
+  const btn = event ? event.target : document.querySelector('button[onclick^="demanderCodePro"]');
+  if (btn) { btn.innerText = "..."; btn.disabled = true; }
+  
+  try {
+    const res = await fetch('/api/send-otp', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ 
+        phone: phone, 
+        email: document.getElementById('contact_email') ? document.getElementById('contact_email').value : "", 
+        recaptcha: captcha 
+      })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      showSuccess("Code envoyé !", "Vérifiez vos SMS.");
+      document.getElementById('otp-block').style.display = 'block';
+      if (btn) btn.innerText = "Renvoyer";
+    } else {
+      alert(data.error || "Erreur d'envoi.");
+      if (btn) btn.innerText = "Recevoir";
+    }
+  } catch(e) {
+    alert("Erreur réseau.");
+    if (btn) btn.innerText = "Recevoir";
+  }
+  tmCaptchaReset();
+  if (btn) btn.disabled = false;
 }
 
 function toggleWaField(show) {
