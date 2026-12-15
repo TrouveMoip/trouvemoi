@@ -1107,7 +1107,9 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
   <button class="button" type="submit" style="margin-top:10px;">Créer la catégorie</button>
 </form>
 
-<h3>Commandes (200 dernières)</h3>
+<div style="margin:15px 0;">
+  <a href="/admin/billetterie/${ev.id}/participants.csv" class="button" style="background:#10b981;">📥 Exporter les participants (CSV)</a>
+</div>
       <h3>Commandes (200 dernières)</h3>
       <div style="overflow-x:auto;"><table style="width:100%;font-size:13px;"><tr><th>Code</th><th>Client</th><th>Qté</th><th>Montant</th><th>Statut</th><th>Transaction</th></tr>${orderRows || '<tr><td colspan="6">Aucune commande</td></tr>'}</table></div>
       </section>`, null));
