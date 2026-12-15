@@ -687,9 +687,32 @@ async function deleteFromCloudinary(publicId) {
 }
 function generateProCode() { return `TM${crypto.randomInt(10000000, 100000000)}`; }
 async function generateUniqueProCode() { let code, exists = true, attempts = 0; while (exists && attempts < 20) { code = generateProCode(); exists = (await pool.query("SELECT id FROM professional_applications WHERE pro_code = $1", [code])).rows.length > 0; attempts++; } return code; }
-async function requireAdmin(req, res, next) { const session = verifySessionToken(readCookie(req, SESSION_COOKIE)); if (!session || typeof session.jti !== "string") { clearSessionCookie(res); return res.redirect(303, "/admin"); } try { const active = await pool.query(`SELECT 1 FROM admin_sessions WHERE jti = $1 AND revoked_at IS NULL AND expires_at > NOW()`, [session.jti]); if (!active.rows.length) { clearSessionCookie(res); return res.redirect(303, "/admin"); } } catch (error) { return res.status(503).send("Erreur"); } req.adminSession = session; next(); }
-function verifyCsrf(req, res, next) { const csrf = req.adminSession?.csrf; if (!csrf || !req.body.csrfToken || !safeEqual(req.body.csrfToken, csrf)) { return res.status(403).send("Erreur CSRF"); } next(); }
-
+async function requireAdmin(req, res, next) {
+  const session = verifySessionToken(readCookie(req, SESSION_COOKIE));
+  if (!session || typeof session.jti !== "string") {
+    clearSessionCookie(res);
+    return res.redirect(303, "/admin");
+  }
+  try {
+    // Vérifie que la session est active ET que la dernière activité date de moins de 5 minutes
+    const active = await pool.query(
+      `SELECT 1 FROM admin_sessions 
+       WHERE jti = $1 AND revoked_at IS NULL AND expires_at > NOW()
+         AND COALESCE(last_activity_at, created_at) > NOW() - INTERVAL '5 minutes'`,
+      [session.jti]
+    );
+    if (!active.rows.length) {
+      clearSessionCookie(res);
+      return res.redirect(303, "/admin");
+    }
+    // Met à jour la dernière activité (sliding window)
+    await pool.query(`UPDATE admin_sessions SET last_activity_at = NOW() WHERE jti = $1`, [session.jti]);
+  } catch (error) {
+    return res.status(503).send("Erreur");
+  }
+  req.adminSession = session;
+  next();
+}
 function verifyTotp(secret, token) {
   if (!secret || !token) return false;
   try {
