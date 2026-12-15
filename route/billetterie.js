@@ -1188,6 +1188,8 @@ console.log(`📧 Notifications report : ${notifyResult.sent}/${notifyResult.tot
 await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
 
 res.redirect(303, '/admin/billetterie/' + eventId);
+  });
+  
 // --- CSV DES REMBOURSEMENTS ---
 router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
