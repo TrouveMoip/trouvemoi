@@ -227,6 +227,7 @@ function safeCoord(value, max) { if (value === null || value === undefined || va
 function cleanBeninPhone(value) { const normalized = String(value || "").trim().replace(/[()\s.-]/g, "").replace(/^(?:\+?229|00229)/, ""); return /^01\d{8}$/.test(normalized) ? normalized : null; }
 
 // --- FONCTION D'ENVOI DE SMS (Infobip - Trial) ---
+// --- FONCTION D'ENVOI DE SMS (Infobip) ---
 async function sendSMS(telephone, message) {
   if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
     console.error("❌ Infobip non configuré");
@@ -234,7 +235,6 @@ async function sendSMS(telephone, message) {
   }
 
   try {
-    // Format international sans + ni 00 (ex: 2290197000000)
     let cleanPhone = String(telephone).replace(/\D/g, "");
     if (cleanPhone.startsWith("00")) cleanPhone = cleanPhone.substring(2);
     if (!cleanPhone.startsWith("229")) cleanPhone = "229" + cleanPhone;
@@ -250,7 +250,7 @@ async function sendSMS(telephone, message) {
       },
       body: JSON.stringify({
         messages: [{
-          sender: "TrouveMoi", 
+          sender: "InfoSMS",
           destinations: [{ to: cleanPhone }],
           content: { text: message }
         }]
@@ -258,23 +258,75 @@ async function sendSMS(telephone, message) {
     });
 
     const data = await response.json();
+    console.log("📱 Infobip SMS réponse brute :", JSON.stringify(data));
 
-    if (!IS_PRODUCTION) {
-      console.log("📱 Infobip réponse :", JSON.stringify(data));
+    const msg = data.messages && data.messages[0];
+    const status = msg && msg.status;
+    const groupId = status && status.groupId;
+
+    if (groupId === 1) {
+      console.log(`⏳ SMS PENDING → ${cleanPhone} | id=${msg.messageId} | ${status.groupName} (${status.description})`);
+      return { success: true, pending: true, messageId: msg.messageId, to: cleanPhone };
     }
 
-    // Vérifie que le message a été accepté (groupId 1 = PENDING)
-    if (data.messages?.[0]?.status?.groupId === 1) {
-      return { success: true, messageId: data.messages[0].messageId };
-    } else {
-      console.error("❌ Infobip erreur :", data.messages?.[0]?.status?.description);
-      return { error: data.messages?.[0]?.status?.description || "Erreur inconnue" };
+    if (groupId === 3) {
+      console.log(`✅ SMS DELIVERED → ${cleanPhone} | id=${msg.messageId}`);
+      return { success: true, delivered: true, messageId: msg.messageId, to: cleanPhone };
     }
+
+    console.error(`❌ SMS non délivré → ${cleanPhone} | groupId=${groupId} | ${status?.groupName} | ${status?.description}`);
+    return { error: status?.description || "Erreur Infobip", groupId, to: cleanPhone };
+
   } catch (error) {
-    console.error("❌ Erreur Infobip :", error.message);
+    console.error("❌ Erreur envoi SMS Infobip :", error.message);
     return { error: true };
   }
 }
+// --- VÉRIFIER LE STATUT DE LIVRAISON D'UN SMS ---
+async function checkSmsDelivery(messageId) {
+  if (!messageId || !process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) return null;
+  try {
+    const url = `https://${process.env.INFOBIP_BASE_URL}/sms/1/reports?messageId=${encodeURIComponent(messageId)}`;
+    const response = await fetch(url, {
+      method: "GET",
+      headers: {
+        "Authorization": `App ${process.env.INFOBIP_API_KEY}`,
+        "Accept": "application/json"
+      }
+    });
+    const data = await response.json();
+    const r = data.results && data.results[0];
+    console.log("📊 DLR Infobip :", JSON.stringify(data));
+    if (!r) return null;
+    return {
+      status: r.status?.name,
+      groupId: r.status?.groupId,
+      description: r.status?.description,
+      errorCode: r.error?.id,
+      errorDescription: r.error?.description
+    };
+  } catch (e) {
+    console.error("Erreur checkSmsDelivery:", e.message);
+    return null;
+  }
+}
+// --- TEST ADMIN DE LIVRAISON SMS (Moov/Celtiis/MTN) ---
+app.get("/admin/debug-sms/:phone", requireAdmin, async (req, res) => {
+  const phone = cleanBeninPhone(req.params.phone);
+  const message = String(req.query.message || "Test TrouveMoi. Votre code est 123456.").slice(0, 160);
+  if (!phone) return res.status(400).json({ ok: false, error: "Numéro invalide" });
+
+  const result = await sendSMS(phone, message);
+  if (result.error) {
+    return res.json({ ok: false, step: "send", result });
+  }
+
+  // On attend 15 secondes avant de demander le rapport
+  await new Promise(r => setTimeout(r, 15000));
+  const dlr = await checkSmsDelivery(result.messageId);
+
+  return res.json({ ok: true, sent: result, deliveryReport: dlr });
+});
 // --- FONCTION D'ENVOI WHATSAPP (via Infobip) ---
 async function sendWhatsAppInfobip(telephone, codeOtp) {
   if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
