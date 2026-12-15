@@ -716,6 +716,46 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
     </script>`, null));
   });
 
+  // ==========================================
+// BLOC 2 : NOTIFICATION DES ACHETEURS
+// ==========================================
+async function notifyAllBuyers(eventId, subject, messageText) {
+  const buyers = await pool.query(
+    `SELECT DISTINCT buyer_name, buyer_email, buyer_phone FROM ticket_orders 
+     WHERE event_id = $1 AND status = 'paid'`,
+    [eventId]
+  );
+
+  let sent = 0, failed = 0;
+  const results = [];
+
+  for (const b of buyers.rows) {
+    let buyerSent = false;
+    let channel = null;
+
+    // 1. Email en priorité (gratuit)
+    if (b.buyer_email && sendEmailInfobip) {
+      try {
+        const html = `<p>Bonjour <strong>${b.buyer_name}</strong>,</p><p>${messageText}</p><p style="margin-top:20px;color:#64748b;font-size:13px;">— L'équipe TrouveMoi</p>`;
+        const r = await sendEmailInfobip(b.buyer_email, subject, html);
+        if (r && r.success) { buyerSent = true; channel = 'email'; }
+      } catch (e) { console.error(`Erreur email à ${b.buyer_email}:`, e.message); }
+    }
+
+    // 2. SMS en secours (si pas d'email ou email échoué)
+    if (!buyerSent && b.buyer_phone && sendSMS) {
+      try {
+        const r = await sendSMS(b.buyer_phone, `TrouveMoi: ${messageText}`);
+        if (r && !r.error) { buyerSent = true; channel = 'sms'; }
+      } catch (e) { console.error(`Erreur SMS à ${b.buyer_phone}:`, e.message); }
+    }
+
+    if (buyerSent) sent++; else failed++;
+    results.push({ name: b.buyer_name, channel, ok: buyerSent });
+  }
+
+  return { total: buyers.rows.length, sent, failed, results };
+}
   async function eventStats(eventId) {
     const r = await pool.query(`SELECT
       (SELECT COALESCE(SUM(quantity),0)::int FROM ticket_orders WHERE event_id = $1 AND status = 'paid') AS sold,
