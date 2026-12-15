@@ -974,6 +974,14 @@ ${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_activ
       <form method="POST" action="/admin/billetterie/${ev.id}/recuperer"><input type="hidden" name="csrfToken" value="${e(csrf)}">
         <input name="order_code" placeholder="Numéro de commande" required><input name="transaction_id" placeholder="ID transaction Kkiapay" required>
         <button class="button" type="submit">Vérifier et émettre les billets</button></form>
+     ${ev.is_private ? `
+  <div style="background:#f3e8ff;padding:15px;border-radius:8px;margin:15px 0;border-left:4px solid #8b5cf6;">
+    <h3 style="margin:0 0 8px;">🔒 Événement privé (sur invitation)</h3>
+    <p style="font-size:13px;margin:0 0 8px;">Lien à partager aux invités :</p>
+    <input readonly value="${APP_URL}/invitation/${e(ev.invitation_token || '')}" onclick="this.select()" style="width:100%;font-size:13px;">
+    <p style="font-size:12px;color:#64748b;margin:8px 0 0;">Quota : ${ev.invitation_quota || 0} invitations max</p>
+  </div>
+` : ''}
       <h3>🎟️ Catégories de tickets</h3>
 ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id`, [ev.id])).rows.map(cat => `
   <div style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:8px; border-left:4px solid ${e(cat.color)};">
