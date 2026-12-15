@@ -165,6 +165,17 @@ return { ok: true };
     res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
       ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
       <h1 style="margin-top:0;">${e(ev.name)}</h1>
+      ${ev.postponed_to ? `
+  <div style="background:#fef3c7; border:2px solid #f59e0b; padding:15px; border-radius:12px; margin:15px 0; text-align:center;">
+    <p style="margin:0; font-size:16px; font-weight:bold; color:#92400e;">
+      ⚠️ Événement reporté au <strong>${e(fmtDate(ev.postponed_to))}</strong>
+    </p>
+    <p style="margin:8px 0 0; font-size:14px; color:#92400e;">
+      Les billets restent valides. Aucun remboursement n'est nécessaire.
+    </p>
+    ${ev.postpone_message ? `<p style="margin:8px 0 0; font-size:13px; color:#78350f; font-style:italic;">"${e(ev.postpone_message)}"</p>` : ''}
+  </div>
+` : ''}
       <p>📅 ${e(fmtDate(ev.event_date))}</p><p>📍 ${e(ev.venue)}</p>
       ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
       
