@@ -173,35 +173,62 @@ module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getC
     `, null, { canonical: '/billetterie/' + ev.id }));
   } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
 });
-  router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
-    const back = (m) => res.redirect(303, `/billetterie/${req.params.id}?err=${encodeURIComponent(m)}`);
-    if (!(await takeRateLimit('ticket_order_' + clientIp(req), 8, 15 * 60 * 1000))) return back('Trop de tentatives. Réessayez dans quelques minutes.');
-    const name = String(req.body.buyer_name || '').trim().slice(0, 100);
-    const phone = String(req.body.buyer_phone || '').replace(/[^\d+]/g, '').slice(0, 20);
-    const email = String(req.body.buyer_email || '').trim().toLowerCase().slice(0, 120);
-    const qty = parseInt(req.body.quantity, 10);
-    if (name.length < 2 || phone.length < 8 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return back('Vérifiez vos informations.');
-    if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return back(`Quantité invalide (1 à ${MAX_QTY}).`);
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['ticket-event-' + req.params.id]);
-      const r = await client.query(`SELECT * FROM events WHERE id = $1 AND status = 'published' AND event_date > NOW()`, [req.params.id]);
-      const ev = r.rows[0];
-      if (!ev) { await client.query('ROLLBACK'); return back('Événement indisponible.'); }
-      if (ev.capacity - await soldCount(client, ev.id) < qty) { await client.query('ROLLBACK'); return back('Pas assez de places disponibles.'); }
-      const code = newCode(4);
-      await client.query(
-        `INSERT INTO ticket_orders (order_code, event_id, buyer_name, buyer_email, buyer_phone, quantity, amount, access_token) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [code, ev.id, name, email, phone, qty, ev.ticket_price * qty, newCode(24)]);
-      await client.query('COMMIT');
-      res.redirect(303, '/billetterie/paiement/' + code);
-    } catch (err) {
-      try { await client.query('ROLLBACK'); } catch (_) {}
-      console.error(err); back('Erreur, réessayez.');
-    } finally { client.release(); }
-  });
+  
+router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
+  const back = (m) => res.redirect(303, `/billetterie/${req.params.id}?err=${encodeURIComponent(m)}`);
+  if (!(await takeRateLimit('ticket_order_' + clientIp(req), 8, 15 * 60 * 1000))) return back('Trop de tentatives. Réessayez dans quelques minutes.');
+  
+  const name = String(req.body.buyer_name || '').trim().slice(0, 100);
+  const phone = String(req.body.buyer_phone || '').replace(/[^\d+]/g, '').slice(0, 20);
+  const email = String(req.body.buyer_email || '').trim().toLowerCase().slice(0, 120);
+  const qty = parseInt(req.body.quantity, 10);
+  const categoryId = req.body.category_id ? parseInt(req.body.category_id, 10) : null;
+  
+  if (name.length < 2 || phone.length < 8 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return back('Vérifiez vos informations.');
+  if (!Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) return back(`Quantité invalide (1 à ${MAX_QTY}).`);
 
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['ticket-event-' + req.params.id]);
+    
+    const r = await client.query(`SELECT * FROM events WHERE id = $1 AND status = 'published' AND event_date > NOW()`, [req.params.id]);
+    const ev = r.rows[0];
+    if (!ev) { await client.query('ROLLBACK'); return back('Événement indisponible.'); }
+
+    let categoryPrice = ev.ticket_price;
+    
+    if (categoryId) {
+      const cat = await client.query(
+        `SELECT * FROM ticket_categories WHERE id = $1 AND event_id = $2 FOR UPDATE`,
+        [categoryId, ev.id]
+      );
+      if (!cat.rows.length) { await client.query('ROLLBACK'); return back('Catégorie invalide.'); }
+      const c = cat.rows[0];
+      const remainingInCat = c.quantity_total - c.quantity_sold;
+      if (remainingInCat < qty) { await client.query('ROLLBACK'); return back(`Pas assez de places dans "${c.name}" (reste ${remainingInCat}).`); }
+      categoryPrice = c.price;
+    } else {
+      // Si aucune catégorie choisie, vérifier qu'il n'y a pas de catégories
+      const catCheck = await client.query(`SELECT COUNT(*) FROM ticket_categories WHERE event_id = $1`, [ev.id]);
+      if (Number(catCheck.rows[0].count) > 0) { await client.query('ROLLBACK'); return back('Veuillez choisir une catégorie.'); }
+      // Sinon, vérifier la capacité globale
+      if (ev.capacity - await soldCount(client, ev.id) < qty) { await client.query('ROLLBACK'); return back('Pas assez de places disponibles.'); }
+    }
+
+    const code = newCode(4);
+    await client.query(
+      `INSERT INTO ticket_orders (order_code, event_id, buyer_name, buyer_email, buyer_phone, quantity, amount, access_token, category_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [code, ev.id, name, email, phone, qty, categoryPrice * qty, newCode(24), categoryId]
+    );
+    await client.query('COMMIT');
+    res.redirect(303, '/billetterie/paiement/' + code);
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error(err); back('Erreur, réessayez.');
+  } finally { client.release(); }
+});
   router.get('/billetterie/paiement/:code', async (req, res) => {
     noStore(res);
     try {
