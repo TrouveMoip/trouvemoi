@@ -607,6 +607,14 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
       <h3>🔗 Lien organisateur</h3>
       <p style="font-size:13px;">Valable jusqu'à 48 h après l'événement. Ne montre aucun montant d'argent.</p>
       <input readonly value="${e(orgUrl)}" onclick="this.select()" style="width:100%;">
+      <h3>⏰ Heure d'ouverture des scans (Time-Lock)</h3>
+<form method="POST" action="/admin/billetterie/${ev.id}/scan-opens-at" style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:15px;">
+  <input type="hidden" name="csrfToken" value="${e(csrf)}">
+  <label>Les scans sont autorisés à partir de :</label>
+  <input type="datetime-local" name="scan_opens_at" value="${ev.scan_opens_at ? new Date(ev.scan_opens_at).toISOString().slice(0,16) : ''}">
+  <button class="button" type="submit" style="margin-top:8px;">Enregistrer</button>
+  <p style="font-size:12px; color:#64748b; margin-top:5px;">Laissez vide pour autoriser les scans à tout moment.</p>
+</form>
       <h3>🛠️ Récupérer une commande bloquée</h3>
       <p style="font-size:13px;">Client débité sans billets : saisissez la commande et l'identifiant de transaction Kkiapay (vérifié auprès de Kkiapay).</p>
       <form method="POST" action="/admin/billetterie/${ev.id}/recuperer"><input type="hidden" name="csrfToken" value="${e(csrf)}">
@@ -659,9 +667,14 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
 
-  // ==========================================
+  router.post('/admin/billetterie/:id(\\d+)/scan-opens-at', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const val = String(req.body.scan_opens_at || '').trim();
+  const dateVal = val ? val + ':00+01:00' : null;
+  await pool.query(`UPDATE events SET scan_opens_at = $1 WHERE id = $2`, [dateVal, req.params.id]);
+  res.redirect(303, '/admin/billetterie/' + req.params.id);
+});
+  
 // GESTION DES CATÉGORIES DE TICKETS
-// ==========================================
 router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const name = String(req.body.name || '').trim().slice(0, 100);
