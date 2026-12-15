@@ -2,8 +2,8 @@ const express = require('express');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 
-module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary) {
-  const router = express.Router();
+module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary, sendSMS, sendEmailInfobip) {
+const router = express.Router();
   const e = escapeHtml;
   const MAX_QTY = 10;
   const HOLD_MINUTES = 20;
