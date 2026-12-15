@@ -1173,9 +1173,20 @@ router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperA
 
   await logAdminAction('event_postponed', 'event', eventId, `[Par: ${req.adminSession.email}] Reporté au ${dateStr}`);
 
-  res.redirect(303, '/admin/billetterie/' + eventId);
-});
+// 📧 Envoyer les notifications aux acheteurs
+const evNameRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+const evName = evNameRes.rows[0]?.name || 'Événement';
+const dateFmt = new Date(dateStr).toLocaleDateString('fr-FR', { dateStyle: 'full', timeStyle: 'short' });
 
+const notifyResult = await notifyAllBuyers(
+  eventId,
+  `📅 Événement reporté : ${evName}`,
+  `L'événement "${evName}" a été reporté au ${dateFmt}. Vos billets restent valides. ${message ? 'Message de l\'organisateur : ' + message : ''}`
+);
+console.log(`📧 Notifications report : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
+await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
+
+res.redirect(303, '/admin/billetterie/' + eventId);
 // --- CSV DES REMBOURSEMENTS ---
 router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
