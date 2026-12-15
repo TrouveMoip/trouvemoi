@@ -884,6 +884,27 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
       <h3>🔗 Lien organisateur</h3>
       <p style="font-size:13px;">Valable jusqu'à 48 h après l'événement. Ne montre aucun montant d'argent.</p>
       <input readonly value="${e(orgUrl)}" onclick="this.select()" style="width:100%;">
+      <h3>👤 Agents de scan</h3>
+${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_active = true ORDER BY id DESC`, [ev.id])).rows.map(a => `
+  <div style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
+    <div>
+      <strong>${e(a.name || 'Agent')}</strong> — <code style="background:#1e293b;color:#fbbf24;padding:2px 8px;border-radius:4px;font-size:14px;">${e(a.code)}</code>
+      <div style="font-size:11px;color:#64748b;">${a.last_activity_at ? 'Dernière activité : ' + fmtDate(a.last_activity_at) : 'Jamais connecté'}</div>
+    </div>
+    <form method="POST" action="/admin/billetterie/${ev.id}/agents/${a.id}/supprimer" style="margin:0;">
+      <input type="hidden" name="csrfToken" value="${e(csrf)}">
+      <button type="submit" class="danger" style="padding:6px 12px;font-size:12px;" onclick="return confirm('Révoquer cet agent ? Il ne pourra plus scanner.');">🚫 Révoquer</button>
+    </form>
+  </div>
+`).join('') || '<p style="color:#64748b;">Aucun agent. Créez-en ci-dessous.</p>'}
+
+<form method="POST" action="/admin/billetterie/${ev.id}/agents" style="background:#f8fafc; padding:12px; border-radius:8px;">
+  <input type="hidden" name="csrfToken" value="${e(csrf)}">
+  <label>Nom de l'agent (pour identification)</label>
+  <input name="name" required maxlength="100" placeholder="Ex: Jean Dupont">
+  <button class="button" type="submit" style="margin-top:8px;">➕ Créer un agent de scan</button>
+  <p style="font-size:12px; color:#64748b; margin-top:5px;">Un code alphanumérique de 8 caractères sera généré automatiquement. Le code est affiché une seule fois : notez-le immédiatement.</p>
+</form>
       <h3>⏰ Heure d'ouverture des scans (Time-Lock)</h3>
 <form method="POST" action="/admin/billetterie/${ev.id}/scan-opens-at" style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:15px;">
   <input type="hidden" name="csrfToken" value="${e(csrf)}">
@@ -1155,6 +1176,48 @@ async function salesByDay(eventId) {
     })();
     </script>`, null));
   } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
+});
+
+  router.post('/admin/billetterie/:id(\\d+)/agents', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const name = String(req.body.name || '').trim().slice(0, 100);
+  if (!name) return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Nom requis.</p></section>`, null));
+  
+  // Générer un code unique (boucle max 10 tentatives)
+  let code, attempts = 0;
+  while (attempts < 10) {
+    code = genAgentCode();
+    const exists = await pool.query(`SELECT 1 FROM event_agents WHERE code = $1`, [code]);
+    if (!exists.rows.length) break;
+    attempts++;
+  }
+  
+  const r = await pool.query(
+    `INSERT INTO event_agents (event_id, name, code, created_by) VALUES ($1,$2,$3,$4) RETURNING id`,
+    [eventId, name, code, req.adminSession.adminId || null]
+  );
+  await logAdminAction('scan_agent_created', 'event', eventId, `[Par: ${req.adminSession.email}] Agent "${name}" créé (${code})`);
+  
+  // On affiche le code une seule fois
+  res.send(page("Agent créé", `<section class="card" style="max-width:500px;margin:40px auto;text-align:center;">
+    ${adminBack}
+    <h2>✅ Agent créé !</h2>
+    <p>Communiquez ce code à <strong>${e(name)}</strong> :</p>
+    <div style="font-size:40px; font-weight:900; font-family:monospace; color:#1e293b; background:#fef3c7; padding:20px; border-radius:12px; letter-spacing:6px; margin:20px 0;">${e(code)}</div>
+    <p style="font-size:13px;color:#b91c1c;"><strong>⚠️ Ce code ne sera plus jamais affiché.</strong> Notez-le immédiatement.</p>
+    <p><a href="/admin/billetterie/${eventId}" class="button">Retour à l'événement</a></p>
+  </section>`, null));
+});
+
+router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const agentId = parseInt(req.params.aid, 10);
+  await pool.query(
+    `UPDATE event_agents SET is_active = false, session_token_hash = NULL, session_expires_at = NULL WHERE id = $1 AND event_id = $2`,
+    [agentId, eventId]
+  );
+  await logAdminAction('scan_agent_revoked', 'event', eventId, `[Par: ${req.adminSession.email}] Agent ${agentId} révoqué`);
+  res.redirect(303, '/admin/billetterie/' + eventId);
 });
   return router;
 };
