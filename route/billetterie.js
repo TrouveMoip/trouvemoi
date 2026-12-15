@@ -444,33 +444,95 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
   });
 
   router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) => {
-    const eventId = parseInt(req.body.event_id, 10);
-    const code = String(req.body.code || '').trim().slice(0, 64);
-    if (!Number.isInteger(eventId) || !code) return res.status(400).json({ result: 'invalid' });
-    const adm = req.adminSession;
-    try {
-      await touchAgent(eventId, adm);
-      let result, extra = {}, ticketId = null;
-      const upd = await pool.query(
-        `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE ticket_code = $2 AND event_id = $3 AND status = 'valid' RETURNING id, order_id`,
-        [adm.email || String(adm.adminId), code, eventId]);
-      if (upd.rows.length) {
-        result = 'valid'; ticketId = upd.rows[0].id;
-        const info = await pool.query(`SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`, [upd.rows[0].order_id, ticketId]);
-        extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
-      } else {
-        const ex = await pool.query(`SELECT id, status, used_at FROM tickets WHERE ticket_code = $1 AND event_id = $2`, [code, eventId]);
-        if (ex.rows.length && ex.rows[0].status === 'used') {
-          result = 'duplicate'; ticketId = ex.rows[0].id;
-          extra = { used_at: fmtDate(ex.rows[0].used_at) };
-        } else result = 'invalid';
-      }
-      await pool.query(`INSERT INTO ticket_scans (event_id, ticket_id, code, result, admin_email) VALUES ($1,$2,$3,$4,$5)`, [eventId, ticketId, code, result, adm.email || null]);
-      const s = await eventStats(eventId);
-      res.json({ result, ...extra, stats: { sold: s.sold, validated: s.validated } });
-    } catch (err) { console.error('scan error:', err.message); res.status(500).json({ result: 'error' }); }
-  });
+  const eventId = parseInt(req.body.event_id, 10);
+  const code = String(req.body.code || '').trim().slice(0, 64);
+  const deviceInfo = String(req.body.device_info || '').slice(0, 500);
+  const location = String(req.body.location || '').slice(0, 255);
+  const ip = String(req.ip || req.headers['x-forwarded-for'] || '').slice(0, 64);
 
+  if (!Number.isInteger(eventId) || !code) return res.status(400).json({ result: 'invalid' });
+  const adm = req.adminSession;
+
+  try {
+    await touchAgent(eventId, adm);
+
+    // 1. Vérifier l'heure d'ouverture des scans pour l'événement (Time-Lock global)
+    const evRes = await pool.query(`SELECT scan_opens_at FROM events WHERE id = $1`, [eventId]);
+    const scanOpensAt = evRes.rows[0]?.scan_opens_at;
+    if (scanOpensAt && new Date() < new Date(scanOpensAt)) {
+      await pool.query(
+        `INSERT INTO scan_logs (event_id, agent_id, agent_code, agent_name, device_info, location, result, ip_address)
+         VALUES ($1,$2,$3,$4,$5,$6,'too_early',$7)`,
+        [eventId, adm.adminId || null, adm.code || null, adm.email || null, deviceInfo, location, ip]
+      );
+      return res.json({ result: 'too_early', message: 'Trop tôt : le scan ouvre le ' + fmtDate(scanOpensAt) });
+    }
+
+    let result, extra = {}, ticketId = null;
+
+    // 2. Vérifier le valid_from spécifique du ticket + statut valide
+    const ticketCheck = await pool.query(
+      `SELECT id, order_id, status, used_at, valid_from FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
+      [code, eventId]
+    );
+
+    if (!ticketCheck.rows.length) {
+      result = 'invalid';
+    } else {
+      const tk = ticketCheck.rows[0];
+      if (tk.status === 'used') {
+        result = 'duplicate';
+        ticketId = tk.id;
+        extra = { used_at: fmtDate(tk.used_at) };
+      } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
+        result = 'too_early';
+        ticketId = tk.id;
+        extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
+      } else {
+        // Validation atomique
+        const upd = await pool.query(
+          `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 
+           WHERE id = $2 AND status = 'valid' RETURNING id, order_id`,
+          [adm.email || String(adm.adminId), tk.id]
+        );
+        if (upd.rows.length) {
+          result = 'valid';
+          ticketId = upd.rows[0].id;
+          const info = await pool.query(
+            `SELECT o.buyer_name, o.quantity,
+              (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n
+             FROM ticket_orders o WHERE o.id = $1`,
+            [upd.rows[0].order_id, ticketId]
+          );
+          extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
+        } else {
+          result = 'duplicate';
+          ticketId = tk.id;
+        }
+      }
+    }
+
+    // 3. Journal complet dans scan_logs
+    await pool.query(
+      `INSERT INTO scan_logs (ticket_id, event_id, agent_id, agent_code, agent_name, device_info, location, result, ip_address)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [ticketId, eventId, adm.adminId || null, adm.code || null, adm.email || null, deviceInfo, location, result, ip]
+    );
+
+    // On garde aussi ticket_scans pour compatibilité
+    await pool.query(
+      `INSERT INTO ticket_scans (event_id, ticket_id, code, result, admin_email) VALUES ($1,$2,$3,$4,$5)`,
+      [eventId, ticketId, code, result, adm.email || null]
+    );
+
+    const s = await eventStats(eventId);
+    res.json({ result, ...extra, stats: { sold: s.sold, validated: s.validated } });
+
+  } catch (err) {
+    console.error('scan error:', err.message);
+    res.status(500).json({ result: 'error' });
+  }
+});
   // ==========================================
   // SUPER ADMIN : gestion des événements
   // ==========================================
