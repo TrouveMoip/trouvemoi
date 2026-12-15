@@ -748,54 +748,136 @@ router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', re
     return { ev };
   }
 
-  async function organizerData(ev) {
-    const s = await eventStats(ev.id);
-    const ag = await pool.query(`SELECT admin_id, last_seen, ROW_NUMBER() OVER (ORDER BY first_seen, admin_id) AS n FROM scanner_agents WHERE event_id = $1 ORDER BY first_seen, admin_id`, [ev.id]);
-    const agents = ag.rows.map(a => ({ n: Number(a.n), online: (Date.now() - new Date(a.last_seen).getTime()) < AGENT_ONLINE_SECONDS * 1000 }));
-    return { sold: s.sold, validated: s.validated, duplicates: s.duplicates, remaining: Math.max(s.sold - s.validated, 0), agents };
-  }
+  async function categoriesStats(eventId) {
+  const r = await pool.query(`
+    SELECT id, name, price, quantity_total, quantity_sold, color
+    FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id
+  `, [eventId]);
+  return r.rows;
+}
 
-  router.get('/organisateur/:token/data', async (req, res) => {
-    noStore(res);
-    try {
-      const o = await loadOrganizerEvent(req.params.token);
-      if (!o.ev) return res.status(o.code).json({ error: true });
-      res.json(await organizerData(o.ev));
-    } catch (err) { res.status(500).json({ error: true }); }
-  });
+async function salesByDay(eventId) {
+  const r = await pool.query(`
+    SELECT TO_CHAR(paid_at, 'YYYY-MM-DD') AS day, 
+           SUM(quantity)::int AS tickets, 
+           SUM(amount)::int AS revenue
+    FROM ticket_orders 
+    WHERE event_id = $1 AND status = 'paid'
+    GROUP BY day ORDER BY day
+  `, [eventId]);
+  return r.rows;
+}
+  async function organizerData(ev) {
+  const s = await eventStats(ev.id);
+  const ag = await pool.query(`SELECT admin_id, last_seen, ROW_NUMBER() OVER (ORDER BY first_seen, admin_id) AS n FROM scanner_agents WHERE event_id = $1 ORDER BY first_seen, admin_id`, [ev.id]);
+  const agents = ag.rows.map(a => ({ n: Number(a.n), online: (Date.now() - new Date(a.last_seen).getTime()) < AGENT_ONLINE_SECONDS * 1000 }));
+  const categories = await categoriesStats(ev.id);
+  const daily = await salesByDay(ev.id);
+  return { sold: s.sold, validated: s.validated, duplicates: s.duplicates, remaining: Math.max(s.sold - s.validated, 0), agents, categories, daily };
+}
 
   router.get('/organisateur/:token', async (req, res) => {
-    noStore(res);
-    try {
-      const o = await loadOrganizerEvent(req.params.token);
-      if (o.code === 410) return res.status(410).send(msgPage('Lien expiré', '<p>Ce lien organisateur n\'est plus valide.</p>'));
-      if (!o.ev) return res.status(404).send(msgPage('Lien invalide', ''));
-      const ev = o.ev;
-      const d = await organizerData(ev);
-      const box = (id, label, val, color) => `<div class="card" style="text-align:center;"><div id="${id}" style="font-size:38px;font-weight:bold;color:${color};">${val}</div><div style="font-size:14px;">${label}</div></div>`;
-      res.send(page("Suivi de l'événement", `<section style="max-width:640px;margin:20px auto;">
-        <h1 style="font-size:22px;">📊 ${e(ev.name)}</h1><p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          ${box('sold', '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
-          ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
+  noStore(res);
+  try {
+    const o = await loadOrganizerEvent(req.params.token);
+    if (o.code === 410) return res.status(410).send(msgPage('Lien expiré', '<p>Ce lien organisateur n\'est plus valide.</p>'));
+    if (!o.ev) return res.status(404).send(msgPage('Lien invalide', ''));
+    const ev = o.ev;
+    const d = await organizerData(ev);
+    const box = (id, label, val, color) => `<div class="card" style="text-align:center;"><div id="${id}" style="font-size:38px;font-weight:bold;color:${color};">${val}</div><div style="font-size:14px;">${label}</div></div>`;
+    
+    const catRows = d.categories.map(c => {
+      const sold = c.quantity_sold;
+      const total = c.quantity_total;
+      const remaining = Math.max(total - sold, 0);
+      const percent = total > 0 ? Math.round((sold / total) * 100) : 0;
+      return `
+        <div style="border:2px solid ${e(c.color)}; border-radius:10px; padding:12px; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <strong>${e(c.name)}</strong>
+            <span>${sold}/${total} · ${remaining} restant(s)</span>
+          </div>
+          <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden;">
+            <div style="width:${percent}%; height:100%; background:linear-gradient(90deg, #10b981, #059669);"></div>
+          </div>
         </div>
-        <div class="card" style="margin-top:12px;"><strong>Agents de scan</strong><div id="agents"></div></div>
-        <p style="font-size:12px;color:#6b7280;">Mise à jour automatique toutes les 15 secondes.</p></section>
-        <script>
-        (function(){
-          var url = ${JSON.stringify('/organisateur/' + req.params.token + '/data')};
-          function render(d) {
-            ['sold','validated','remaining','duplicates'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
-            var box = document.getElementById('agents'); box.textContent = '';
-            if (!d.agents.length) { box.textContent = 'Aucun agent.'; return; }
-            d.agents.forEach(function(a){ var p = document.createElement('div'); p.textContent = (a.online ? '🟢 ' : '⚪ ') + 'Agent ' + a.n + (a.online ? ' connecté' : ' hors ligne'); box.appendChild(p); });
-          }
-          function load() { fetch(url, { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ if (!d.error) render(d); }).catch(function(){}); }
-          render(${JSON.stringify(d)}); setInterval(load, 15000);
-        })();
-        </script>`, null));
-    } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
-  });
+      `;
+    }).join('') || '<p>Aucune catégorie définie.</p>';
 
+    res.send(page("Suivi de l'événement", `<section style="max-width:640px;margin:20px auto;">
+      <h1 style="font-size:22px;">📊 ${e(ev.name)}</h1><p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
+      
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        ${box('sold', '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
+        ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
+      </div>
+      
+      <div class="card" style="margin-top:12px;">
+        <h3>🎟️ Détail par catégorie</h3>
+        ${catRows}
+      </div>
+      
+      <div class="card" style="margin-top:12px;">
+        <h3>📈 Évolution des ventes (par jour)</h3>
+        <canvas id="salesChart" style="max-height:280px;"></canvas>
+      </div>
+      
+      <div class="card" style="margin-top:12px;"><strong>Agents de scan</strong><div id="agents"></div></div>
+      <p style="font-size:12px;color:#6b7280;">Mise à jour automatique toutes les 15 secondes.</p>
+    </section>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+    (function(){
+      var url = ${JSON.stringify('/organisateur/' + req.params.token + '/data')};
+      
+      // Graphique
+      var dailyData = ${JSON.stringify(d.daily)};
+      var labels = dailyData.map(function(d){ return d.day; });
+      var tickets = dailyData.map(function(d){ return d.tickets; });
+      var revenues = dailyData.map(function(d){ return d.revenue; });
+      
+      var chart = new Chart(document.getElementById('salesChart'), {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [
+            { label: 'Billets vendus', data: tickets, borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true },
+            { label: 'Recette (FCFA)', data: revenues, borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.1)', tension: 0.3, yAxisID: 'y1' }
+          ]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { position: 'bottom' } },
+          scales: {
+            y: { beginAtZero: true, position: 'left' },
+            y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+      
+      function render(d) {
+        ['sold','validated','remaining','duplicates'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
+        var box = document.getElementById('agents'); box.textContent = '';
+        if (!d.agents.length) { box.textContent = 'Aucun agent.'; return; }
+        d.agents.forEach(function(a){ var p = document.createElement('div'); p.textContent = (a.online ? '🟢 ' : '⚪ ') + 'Agent ' + a.n + (a.online ? ' connecté' : ' hors ligne'); box.appendChild(p); });
+      }
+      function load() { 
+        fetch(url, { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ 
+          if (!d.error) { 
+            render(d);
+            // Mise à jour du graphique
+            chart.data.labels = d.daily.map(function(x){ return x.day; });
+            chart.data.datasets[0].data = d.daily.map(function(x){ return x.tickets; });
+            chart.data.datasets[1].data = d.daily.map(function(x){ return x.revenue; });
+            chart.update();
+          }
+        }).catch(function(){}); 
+      }
+      render(${JSON.stringify(d)}); setInterval(load, 15000);
+    })();
+    </script>`, null));
+  } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
+});
   return router;
 };
