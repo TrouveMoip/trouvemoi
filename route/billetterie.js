@@ -338,6 +338,283 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
   });
 
   // ==========================================
+// BLOC 3 : SCANNER AGENTS SÉCURISÉS
+// ==========================================
+const SCAN_COOKIE = "tm_scan_agent";
+const SCAN_DURATION_MS = 5 * 60 * 1000; // 5 minutes d'inactivité
+
+function genAgentCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // pas de I, O, 0, 1 pour éviter la confusion
+  let code = '';
+  for (let i = 0; i < 8; i++) code += chars[crypto.randomInt(0, chars.length)];
+  return code;
+}
+
+function hashToken(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+async function getScanAgent(req) {
+  const raw = (() => {
+    for (const item of (req.headers.cookie || '').split(';')) {
+      const [k, ...v] = item.trim().split('=');
+      if (k === SCAN_COOKIE) return v.join('=');
+    }
+    return null;
+  })();
+  if (!raw) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 2) return null;
+  const agentId = parseInt(parts[0], 10);
+  const token = parts[1];
+  if (!Number.isInteger(agentId) || !/^[a-f0-9]{64}$/.test(token)) return null;
+  const hash = hashToken(token);
+  const r = await pool.query(
+    `SELECT a.*, e.status AS event_status, e.event_date 
+     FROM event_agents a JOIN events e ON e.id = a.event_id 
+     WHERE a.id = $1 AND a.is_active = true AND a.session_token_hash = $2 
+       AND a.session_expires_at > NOW()`,
+    [agentId, hash]
+  );
+  if (!r.rows.length) return null;
+  const agent = r.rows[0];
+  if (agent.event_status !== 'published' && agent.event_status !== 'closed') return null;
+  // Prolonge la session de 5 min à chaque requête (sliding window)
+  await pool.query(
+    `UPDATE event_agents SET session_expires_at = NOW() + INTERVAL '5 minutes', last_activity_at = NOW() WHERE id = $1`,
+    [agentId]
+  );
+  return agent;
+}
+
+async function requireScanAgent(req, res, next) {
+  const agent = await getScanAgent(req);
+  if (!agent) {
+    res.append('Set-Cookie', `${SCAN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+    return res.redirect(303, '/scan');
+  }
+  req.scanAgent = agent;
+  next();
+}
+
+async function clearScanSession(req, res, agentId) {
+  if (agentId) {
+    await pool.query(`UPDATE event_agents SET session_token_hash = NULL, session_expires_at = NULL WHERE id = $1`, [agentId]).catch(() => {});
+  }
+  res.append('Set-Cookie', `${SCAN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+}
+
+  // --- PAGE LOGIN AGENT ---
+router.get('/scan', async (req, res) => {
+  noStore(res);
+  const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 150))}</p>` : '';
+  res.send(page("Scanner - Connexion", `<section class="card" style="max-width:420px;margin:40px auto;text-align:center;">
+    <h1>📷 Scanner un billet</h1>
+    <p style="color:#64748b;font-size:14px;">Entrez votre code agent pour accéder au scanner.</p>
+    ${err}
+    <form method="POST" action="/scan/login">
+      <label>Code agent (8 caractères)</label>
+      <input name="code" required maxlength="20" style="text-align:center;font-size:20px;letter-spacing:3px;text-transform:uppercase;font-family:monospace;" autocomplete="off">
+      <button class="button" type="submit" style="margin-top:12px;width:100%;">Se connecter</button>
+    </form>
+  </section>`, null));
+});
+
+// --- LOGIN AGENT ---
+router.post('/scan/login', async (req, res) => {
+  const ip = clientIp(req);
+  if (!(await takeRateLimit('scan_login_' + ip, 10, 15 * 60 * 1000))) {
+    return res.redirect(303, '/scan?err=' + encodeURIComponent('Trop de tentatives. Réessayez dans 15 minutes.'));
+  }
+  const code = String(req.body.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{8}$/.test(code)) {
+    return res.redirect(303, '/scan?err=' + encodeURIComponent('Code invalide.'));
+  }
+  const r = await pool.query(
+    `SELECT a.*, e.status AS event_status, e.event_date 
+     FROM event_agents a JOIN events e ON e.id = a.event_id 
+     WHERE a.code = $1 AND a.is_active = true`,
+    [code]
+  );
+  const agent = r.rows[0];
+  if (!agent || (agent.event_status !== 'published' && agent.event_status !== 'closed')) {
+    return res.redirect(303, '/scan?err=' + encodeURIComponent('Code invalide ou accès révoqué.'));
+  }
+  // Vérifier l'expiration (48h après l'événement max)
+  const expTime = new Date(agent.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+  if (Date.now() > expTime) {
+    return res.redirect(303, '/scan?err=' + encodeURIComponent('Cet événement est terminé.'));
+  }
+  // Créer la session
+  const token = crypto.randomBytes(32).toString('hex');
+  const hash = hashToken(token);
+  await pool.query(
+    `UPDATE event_agents SET session_token_hash = $1, session_expires_at = NOW() + INTERVAL '5 minutes', last_activity_at = NOW() WHERE id = $2`,
+    [hash, agent.id]
+  );
+  res.append('Set-Cookie', `${SCAN_COOKIE}=${agent.id}.${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SCAN_DURATION_MS / 1000}`);
+  await logAdminAction('scan_agent_login', 'event', agent.event_id, `[Agent ${agent.code}] ${agent.name || ''} connecté depuis ${ip}`);
+  res.redirect(303, '/scan/board');
+});
+
+// --- LOGOUT AGENT ---
+router.post('/scan/logout', async (req, res) => {
+  const agent = await getScanAgent(req).catch(() => null);
+  await clearScanSession(req, res, agent?.id);
+  res.redirect(303, '/scan');
+});
+
+// --- SCANNER BOARD (agent connecté) ---
+router.get('/scan/board', requireScanAgent, async (req, res) => {
+  noStore(res);
+  const agent = req.scanAgent;
+  const evRes = await pool.query(`SELECT name, event_date, venue FROM events WHERE id = $1`, [agent.event_id]);
+  const ev = evRes.rows[0];
+  res.send(page("Scanner", `<section class="card" style="max-width:520px;margin:20px auto;text-align:center;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <div style="text-align:left;">
+        <div style="font-size:12px;color:#64748b;">Agent</div>
+        <div style="font-weight:bold;">${e(agent.name || 'Agent')} (${e(agent.code)})</div>
+      </div>
+      <form method="POST" action="/scan/logout" style="margin:0;">
+        <button type="submit" class="danger" style="padding:8px 14px;">Déconnexion</button>
+      </form>
+    </div>
+    <h2 style="margin:0 0 4px;">📷 ${e(ev.name)}</h2>
+    <p style="font-size:13px;color:#64748b;margin:0 0 14px;">${e(fmtDate(ev.event_date))} · ${e(ev.venue)}</p>
+    
+    <button class="button" id="startBtn" type="button" style="margin:12px 0;">📷 Activer la caméra</button>
+    <div id="camBox" style="display:none;position:relative;"><video id="video" playsinline muted style="width:100%;border-radius:10px;background:#000;"></video></div>
+    <canvas id="canvas" style="display:none;"></canvas>
+    <div id="result" style="margin:14px 0;padding:22px 10px;border-radius:12px;font-size:22px;font-weight:bold;background:#f3f4f6;color:#374151;">En attente d'un scan…</div>
+    <details><summary>Saisie manuelle du code</summary>
+      <input id="manual" placeholder="TM-XXXXXXXXXXXXXXXXXXXX" style="width:100%;margin:8px 0;text-transform:uppercase;"><button class="button" id="manualBtn" type="button">Vérifier</button></details>
+    <p id="stats" style="font-size:14px;color:#6b7280;"></p>
+  </section>
+  <script src="/vendor/jsqr.js"></script>
+  <script>
+  (function(){
+    var video = document.getElementById('video'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    var box = document.getElementById('result'), busy = false, last = '', lastAt = 0, running = false;
+    function show(kind, title, sub) {
+      var colors = { ok: ['#16a34a','#fff'], dup: ['#dc2626','#fff'], bad: ['#7f1d1d','#fff'], err: ['#f59e0b','#000'] };
+      var c = colors[kind]; box.style.background = c[0]; box.style.color = c[1]; box.textContent = '';
+      var t = document.createElement('div'); t.textContent = title; box.appendChild(t);
+      if (sub) { var s = document.createElement('div'); s.style.cssText = 'font-size:15px;font-weight:normal;margin-top:6px;'; s.textContent = sub; box.appendChild(s); }
+      if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? 120 : [200,100,200]);
+    }
+    function post(url, body) {
+      return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
+        .then(function(r){ if (r.redirected || r.status === 401 || r.status === 403) { location.href = '/scan'; throw new Error('session'); } return r.json(); });
+    }
+    function verify(code) {
+      if (busy) return; busy = true;
+      post('/scan/verify', { code: code, device_info: navigator.userAgent || 'unknown' }).then(function(d){
+        if (d.result === 'valid') show('ok', '✅ ENTRÉE VALIDE', d.buyer + ' · Billet ' + d.n + '/' + d.total);
+        else if (d.result === 'duplicate') show('dup', '❌ DÉJÀ UTILISÉ', 'Scanné le ' + d.used_at);
+        else if (d.result === 'too_early') show('err', '⏰ TROP TÔT', d.message || 'Le scan n\\'est pas encore ouvert');
+        else show('bad', '🚫 BILLET INVALIDE', 'Code inconnu ou autre événement');
+        if (d.stats) document.getElementById('stats').textContent = d.stats.validated + ' entrées validées sur ' + d.stats.sold + ' billets vendus';
+      }).catch(function(err){ show('err', err.message === 'session' ? 'Session expirée, reconnectez-vous' : 'Erreur réseau'); })
+        .then(function(){ setTimeout(function(){ busy = false; }, 1200); });
+    }
+    function tick() {
+      if (!running) return;
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        var q = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+        if (q && q.data && !busy) {
+          var now = Date.now();
+          if (q.data !== last || now - lastAt > 2500) { last = q.data; lastAt = now; verify(q.data); }
+        }
+      }
+      requestAnimationFrame(tick);
+    }
+    document.getElementById('startBtn').addEventListener('click', function(){
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function(stream){
+        video.srcObject = stream; video.play(); document.getElementById('camBox').style.display = 'block'; running = true; tick();
+      }).catch(function(){ show('err', 'Caméra refusée ou indisponible'); });
+    });
+    document.getElementById('manualBtn').addEventListener('click', function(){
+      var v = document.getElementById('manual').value.trim(); if (v) verify(v);
+    });
+  })();
+  </script>`, null));
+});
+
+// --- VERIFY AGENT ---
+router.post('/scan/verify', requireScanAgent, async (req, res) => {
+  const eventId = req.scanAgent.event_id;
+  const code = String(req.body.code || '').trim().slice(0, 64);
+  const deviceInfo = String(req.body.device_info || '').slice(0, 500);
+  const ip = String(req.ip || req.headers['x-forwarded-for'] || '').slice(0, 64);
+  const agent = req.scanAgent;
+
+  if (!code) return res.status(400).json({ result: 'invalid' });
+
+  try {
+    // Time-Lock global de l'événement
+    const evRes = await pool.query(`SELECT scan_opens_at FROM events WHERE id = $1`, [eventId]);
+    const scanOpensAt = evRes.rows[0]?.scan_opens_at;
+    if (scanOpensAt && new Date() < new Date(scanOpensAt)) {
+      await pool.query(
+        `INSERT INTO scan_logs (event_id, agent_id, agent_code, agent_name, device_info, result, ip_address)
+         VALUES ($1,$2,$3,$4,$5,'too_early',$6)`,
+        [eventId, agent.id, agent.code, agent.name, deviceInfo, ip]
+      );
+      return res.json({ result: 'too_early', message: 'Trop tôt : le scan ouvre le ' + fmtDate(scanOpensAt) });
+    }
+
+    let result, extra = {}, ticketId = null;
+    const ticketCheck = await pool.query(
+      `SELECT id, order_id, status, used_at, valid_from FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
+      [code, eventId]
+    );
+
+    if (!ticketCheck.rows.length) {
+      result = 'invalid';
+    } else {
+      const tk = ticketCheck.rows[0];
+      if (tk.status === 'used') {
+        result = 'duplicate'; ticketId = tk.id; extra = { used_at: fmtDate(tk.used_at) };
+      } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
+        result = 'too_early'; ticketId = tk.id; extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
+      } else {
+        const upd = await pool.query(
+          `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' RETURNING id, order_id`,
+          ['agent:' + agent.code, tk.id]
+        );
+        if (upd.rows.length) {
+          result = 'valid'; ticketId = upd.rows[0].id;
+          const info = await pool.query(
+            `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
+            [upd.rows[0].order_id, ticketId]
+          );
+          extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
+        } else { result = 'duplicate'; ticketId = tk.id; }
+      }
+    }
+
+    // Log complet
+    await pool.query(
+      `INSERT INTO scan_logs (ticket_id, event_id, agent_id, agent_code, agent_name, device_info, result, ip_address)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [ticketId, eventId, agent.id, agent.code, agent.name, deviceInfo, result, ip]
+    );
+    await pool.query(
+      `INSERT INTO ticket_scans (event_id, ticket_id, code, result, admin_email) VALUES ($1,$2,$3,$4,$5)`,
+      [eventId, ticketId, code, result, 'agent:' + agent.code]
+    );
+
+    const s = await eventStats(eventId);
+    res.json({ result, ...extra, stats: { sold: s.sold, validated: s.validated } });
+  } catch (err) {
+    console.error('scan agent error:', err.message);
+    res.status(500).json({ result: 'error' });
+  }
+});
   // SCANNER (super admin + modérateurs)
   // ==========================================
   router.get('/vendor/jsqr.js', (req, res) => {
@@ -345,8 +622,8 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
     res.type('application/javascript').sendFile(require.resolve('jsqr/dist/jsQR.js'));
   });
 
-  router.get('/admin/scanner', requireAdmin, async (req, res) => {
-    noStore(res);
+  router.get('/admin/scanner', requireAdmin, requireSuperAdmin, async (req, res) => {
+  noStore(res);
     const csrf = getCsrf(req);
     const evs = await pool.query(`SELECT id, name, event_date FROM events WHERE status IN ('published','closed') AND event_date > NOW() - INTERVAL '${ORGANIZER_GRACE_HOURS} hours' ORDER BY event_date ASC`);
     const options = evs.rows.map(ev => `<option value="${ev.id}">${e(ev.name)} — ${e(fmtDate(ev.event_date))}</option>`).join('');
