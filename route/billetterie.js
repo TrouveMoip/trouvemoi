@@ -873,59 +873,236 @@ async function notifyAllBuyers(eventId, subject, messageText) {
   router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, res) => {
   noStore(res);
   const csrf = getCsrf(req);
+  const filter = String(req.query.filter || 'all');
+  
   const evs = await pool.query(`SELECT * FROM events ORDER BY event_date DESC`);
-  const rows = [];
+  
+  // Stats pour chaque événement
+  const eventsWithStats = [];
   for (const ev of evs.rows) {
     const s = await eventStats(ev.id);
-    const typeBadge = ev.is_private 
-      ? '<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:11px;">🔒 PRIVÉ</span>' 
-      : '<span style="background:#10b981;color:white;padding:2px 8px;border-radius:4px;font-size:11px;">🌐 PUBLIC</span>';
-    rows.push(`<tr><td><a href="/admin/billetterie/${ev.id}">${e(ev.name)}</a> ${typeBadge}</td><td>${e(fmtDate(ev.event_date))}</td><td>${e(ev.status)}</td><td>${s.sold}/${ev.capacity}</td><td>${s.validated}</td><td>${e(fmtMoney(s.revenue))}</td></tr>`);
+    eventsWithStats.push({ ...ev, stats: s });
   }
-  res.send(page("Billetterie admin", `<section class="card">${adminBack}<h2>🎟️ Billetterie</h2>
-    <div style="overflow-x:auto;"><table style="width:100%;font-size:14px;"><tr><th>Événement</th><th>Date</th><th>Statut</th><th>Vendus</th><th>Entrés</th><th>Recette</th></tr>${rows.join('') || '<tr><td colspan="6">Aucun événement</td></tr>'}</table></div>
+  
+  // Filtres
+  const now = new Date();
+  const isPast = (ev) => new Date(ev.event_date) < now || ev.status === 'closed' || ev.status === 'cancelled';
+  const isLive = (ev) => ev.status === 'published' && new Date(ev.event_date) >= now;
+  const isDraft = (ev) => ev.status === 'draft';
+  
+  const filtered = eventsWithStats.filter(ev => {
+    if (filter === 'all') return true;
+    if (filter === 'draft') return isDraft(ev);
+    if (filter === 'published') return isLive(ev);
+    if (filter === 'past') return isPast(ev);
+    return true;
+  });
+  
+  const counts = {
+    all: eventsWithStats.length,
+    draft: eventsWithStats.filter(isDraft).length,
+    published: eventsWithStats.filter(isLive).length,
+    past: eventsWithStats.filter(isPast).length
+  };
+  
+  // Badges
+  const statusBadge = (ev) => {
+    if (ev.status === 'cancelled') return '<span style="background:#dc2626;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🚫 Annulé</span>';
+    if (ev.status === 'closed') return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Clôturé</span>';
+    if (isPast(ev)) return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Terminé</span>';
+    if (ev.status === 'draft') return '<span style="background:#f59e0b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🟡 Brouillon</span>';
+    if (ev.postponed_to) return '<span style="background:#f59e0b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">📅 Reporté</span>';
+    return '<span style="background:#10b981;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🟢 En ligne</span>';
+  };
+  
+  const typeBadge = (ev) => ev.is_private 
+    ? '<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🔒 PRIVÉ</span>' 
+    : '<span style="background:#0ea5e9;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🌐 PUBLIC</span>';
+  
+  // Cartes événements
+  const cards = filtered.map(ev => {
+    const s = ev.stats;
+    const percent = ev.capacity > 0 ? Math.round((s.sold / ev.capacity) * 100) : 0;
+    const canPublish = ev.status === 'draft';
     
-    <h3>Créer un événement</h3>
-    <form method="POST" action="/admin/billetterie/creer" enctype="multipart/form-data">
+    return `
+      <div style="background:white; border-radius:14px; padding:14px; margin-bottom:12px; border:1px solid #e2e8f0; box-shadow:0 2px 8px rgba(0,0,0,0.04); display:flex; gap:14px; align-items:flex-start;">
+        ${ev.image_url 
+          ? `<img src="${e(evImg(ev.image_url, 200))}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:10px;flex-shrink:0;">` 
+          : `<div style="width:80px;height:80px;background:linear-gradient(135deg,#8b5cf6,#6366f1);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;flex-shrink:0;">🎟️</div>`
+        }
+        
+        <div style="flex:1; min-width:0;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+            ${typeBadge(ev)}
+            ${statusBadge(ev)}
+          </div>
+          <a href="/admin/billetterie/${ev.id}" style="text-decoration:none; color:#0f172a;">
+            <div style="font-weight:bold; font-size:15px; margin-bottom:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${e(ev.name)}</div>
+          </a>
+          <div style="font-size:12px; color:#64748b; margin-bottom:4px;">📅 ${e(fmtDate(ev.event_date))}</div>
+          <div style="font-size:12px; color:#64748b; margin-bottom:8px;">📍 ${e(ev.venue)}</div>
+          
+          <div style="display:flex; gap:12px; font-size:12px; color:#475569; margin-bottom:8px; flex-wrap:wrap;">
+            <span>🎟️ <strong>${s.sold}/${ev.capacity}</strong></span>
+            <span>✅ <strong>${s.validated}</strong></span>
+            ${!ev.is_private ? `<span>💰 <strong>${e(fmtMoney(s.revenue))}</strong></span>` : ''}
+          </div>
+          
+          <div style="background:#e2e8f0; border-radius:20px; height:6px; overflow:hidden; margin-bottom:10px;">
+            <div style="width:${percent}%; height:100%; background:linear-gradient(90deg,#10b981,#059669);"></div>
+          </div>
+          
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e40af; color:white; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
+            ${canPublish ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="published"><button type="submit" style="padding:7px 14px; font-size:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Publier</button></form>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+  
+  const tabBtn = (key, label, count) => {
+    const active = filter === key;
+    return `<a href="/admin/billetterie?filter=${key}" style="flex:1; min-width:100px; text-align:center; padding:10px 8px; border-radius:10px; text-decoration:none; font-size:13px; font-weight:bold; ${active ? 'background:#1e40af; color:white;' : 'background:#f1f5f9; color:#64748b;'}">
+      ${label} <span style="opacity:0.8;">(${count})</span>
+    </a>`;
+  };
+  
+  res.send(page("Billetterie admin", `<section class="card">${adminBack}
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;">
+      <h2 style="margin:0;">🎟️ Billetterie</h2>
+      <a href="/admin/billetterie/nouveau" class="button" style="margin:0; background:#1e40af;">➕ Nouvel événement</a>
+    </div>
+    
+    <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
+      ${tabBtn('all', '📋 Tous', counts.all)}
+      ${tabBtn('draft', '🟡 Brouillons', counts.draft)}
+      ${tabBtn('published', '🟢 En ligne', counts.published)}
+      ${tabBtn('past', '⚫ Passés', counts.past)}
+    </div>
+    
+    ${cards || `<div style="text-align:center; padding:40px 20px; background:#f8fafc; border-radius:12px;">
+      <div style="font-size:40px; margin-bottom:10px;">🎟️</div>
+      <p style="color:#64748b; margin-bottom:15px;">Aucun événement dans cette catégorie.</p>
+      <a href="/admin/billetterie/nouveau" class="button">➕ Créer un événement</a>
+    </div>`}
+  </section>`, null));
+});
+
+  // ==========================================
+// PAGE CRÉATION NOUVEL ÉVÉNEMENT
+// ==========================================
+router.get('/admin/billetterie/nouveau', requireAdmin, requireSuperAdmin, async (req, res) => {
+  noStore(res);
+  const csrf = getCsrf(req);
+  
+  res.send(page("Nouvel événement", `<section class="card" style="max-width:700px; margin:20px auto;">
+    <div style="margin-bottom:20px;">
+      <a href="/admin/billetterie" style="color:#64748b; text-decoration:none; font-size:14px;">← Retour à la billetterie</a>
+    </div>
+    
+    <h1 style="margin-top:0;">➕ Créer un nouvel événement</h1>
+    
+    <form method="POST" action="/admin/billetterie/creer" enctype="multipart/form-data" id="eventForm">
       <input type="hidden" name="csrfToken" value="${e(csrf)}">
       
-      <label>Type d'événement</label>
-      <div style="display:flex;gap:15px;margin-bottom:12px;flex-wrap:wrap;">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;">
-          <input type="radio" name="is_private" value="false" checked onchange="toggleEventType()"> 🌐 Public (payant, visible sur /billetterie)
-        </label>
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:normal;">
-          <input type="radio" name="is_private" value="true" onchange="toggleEventType()"> 🔒 Privé (gratuit, sur invitation uniquement)
-        </label>
+      <div style="margin-bottom:24px;">
+        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">1. Type d'événement</label>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+          <label style="cursor:pointer; padding:16px; border:2px solid #0ea5e9; border-radius:12px; background:#f0f9ff; display:block;" id="labelPublic">
+            <input type="radio" name="is_private" value="false" checked onchange="toggleEventType()" style="margin-right:8px;">
+            <strong style="font-size:15px;">🌐 Public</strong>
+            <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Payant, visible sur /billetterie</p>
+          </label>
+          <label style="cursor:pointer; padding:16px; border:2px solid #e2e8f0; border-radius:12px; background:#f8fafc; display:block;" id="labelPrivate">
+            <input type="radio" name="is_private" value="true" onchange="toggleEventType()" style="margin-right:8px;">
+            <strong style="font-size:15px;">🔒 Privé</strong>
+            <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Gratuit, sur invitation uniquement</p>
+          </label>
+        </div>
       </div>
       
-      <label>Photo / affiche de l'événement (JPEG, PNG ou WEBP)</label><input name="image" type="file" accept="image/jpeg,image/png,image/webp">
-      <label>Nom</label><input name="name" required maxlength="150">
-      <label>Description</label><textarea name="description" maxlength="1000" rows="3"></textarea>
-      <label>Lieu</label><input name="venue" required maxlength="150">
-      <label>Date et heure (heure du Bénin)</label><input name="event_date" type="datetime-local" required>
-      
-      <div id="publicFields">
-        <label>Prix du billet (FCFA)</label><input name="ticket_price" type="number" min="100" value="1000">
-        <label>Nombre de places à vendre</label><input name="capacity" type="number" min="1" max="100000" value="100">
+      <div style="margin-bottom:24px;">
+        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">2. Informations</label>
+        
+        <label style="font-size:13px; font-weight:600;">Nom de l'événement *</label>
+        <input name="name" required maxlength="150" placeholder="Ex: Concert Afro 2026" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
+        
+        <label style="font-size:13px; font-weight:600;">Description</label>
+        <textarea name="description" maxlength="1000" rows="3" placeholder="Décrivez votre événement..." style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;"></textarea>
+        
+        <label style="font-size:13px; font-weight:600;">Lieu *</label>
+        <input name="venue" required maxlength="150" placeholder="Ex: Place de l'Amazone, Cotonou" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
+        
+        <label style="font-size:13px; font-weight:600;">Date et heure *</label>
+        <input name="event_date" type="datetime-local" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
       </div>
       
-      <div id="privateFields" style="display:none;">
-        <label>Quota d'invitations (nombre max d'invités)</label><input name="invitation_quota" type="number" min="1" max="10000" value="100">
-        <p style="font-size:12px;color:#64748b;">Les invitations sont gratuites. Un lien unique sera généré pour que les invités s'inscrivent.</p>
+      <div style="margin-bottom:24px;">
+        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">3. Tarification</label>
+        
+        <div id="publicFields">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div>
+              <label style="font-size:13px; font-weight:600;">Prix par billet (FCFA) *</label>
+              <input name="ticket_price" type="number" min="100" value="1000" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+            </div>
+            <div>
+              <label style="font-size:13px; font-weight:600;">Nombre de places *</label>
+              <input name="capacity" type="number" min="1" max="100000" value="100" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+            </div>
+          </div>
+        </div>
+        
+        <div id="privateFields" style="display:none;">
+          <label style="font-size:13px; font-weight:600;">Quota d'invitations *</label>
+          <input name="invitation_quota" type="number" min="1" max="10000" value="100" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+          <p style="font-size:12px; color:#64748b; margin-top:6px;">Un lien d'invitation unique sera généré après création.</p>
+        </div>
       </div>
       
-      <button class="button" type="submit" style="margin-top:12px;">Créer (brouillon)</button>
+      <div style="margin-bottom:24px;">
+        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">4. Image / Affiche (optionnel)</label>
+        <input name="image" type="file" accept="image/jpeg,image/png,image/webp" id="imageInput" style="width:100%; padding:10px; border:2px dashed #cbd5e1; border-radius:8px; background:#f8fafc; cursor:pointer;">
+        <div id="imagePreview" style="margin-top:10px; display:none;">
+          <img id="previewImg" style="width:100%; max-height:200px; object-fit:cover; border-radius:8px;">
+        </div>
+      </div>
+      
+      <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <button type="submit" class="button" style="flex:1; min-width:200px; padding:14px; font-size:16px;">💾 Créer en brouillon</button>
+        <a href="/admin/billetterie" style="padding:14px 20px; background:#f1f5f9; color:#475569; border-radius:8px; text-decoration:none; font-weight:bold;">Annuler</a>
+      </div>
     </form>
+  </section>
+  
+  <script>
+    function toggleEventType() {
+      var isPrivate = document.querySelector('input[name="is_private"]:checked').value === 'true';
+      document.getElementById('publicFields').style.display = isPrivate ? 'none' : 'block';
+      document.getElementById('privateFields').style.display = isPrivate ? 'block' : 'none';
+      
+      document.getElementById('labelPublic').style.borderColor = isPrivate ? '#e2e8f0' : '#0ea5e9';
+      document.getElementById('labelPublic').style.background = isPrivate ? '#f8fafc' : '#f0f9ff';
+      document.getElementById('labelPrivate').style.borderColor = isPrivate ? '#8b5cf6' : '#e2e8f0';
+      document.getElementById('labelPrivate').style.background = isPrivate ? '#faf5ff' : '#f8fafc';
+    }
     
-    <script>
-      function toggleEventType() {
-        var isPrivate = document.querySelector('input[name="is_private"]:checked').value === 'true';
-        document.getElementById('publicFields').style.display = isPrivate ? 'none' : 'block';
-        document.getElementById('privateFields').style.display = isPrivate ? 'block' : 'none';
+    document.getElementById('imageInput').addEventListener('change', function() {
+      const file = this.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+          document.getElementById('previewImg').src = e.target.result;
+          document.getElementById('imagePreview').style.display = 'block';
+        };
+        reader.readAsDataURL(file);
       }
-    </script>
-    </section>`, null));
+    });
+    
+    toggleEventType();
+  </script>`, null));
 });
 
   router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.single('image'), verifyCsrf, async (req, res) => {
