@@ -2479,8 +2479,50 @@ await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_log
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_to INTEGER REFERENCES admin_users(id)`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS processed_by INTEGER REFERENCES admin_users(id)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS used_transactions (transaction_id VARCHAR(255) PRIMARY KEY, purpose VARCHAR(30) NOT NULL, ref_id INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`);
-  await pool.query(`CREATE TABLE IF NOT EXISTS events (id SERIAL PRIMARY KEY, image_url TEXT, name VARCHAR(150) NOT NULL, description TEXT, venue VARCHAR(150) NOT NULL, event_date TIMESTAMPTZ NOT NULL, ticket_price INTEGER NOT NULL, capacity INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'draft', organizer_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
-await pool.query(`CREATE TABLE IF NOT EXISTS ticket_orders (id SERIAL PRIMARY KEY, order_code VARCHAR(20) UNIQUE NOT NULL, event_id INTEGER NOT NULL REFERENCES events(id), buyer_name VARCHAR(100) NOT NULL, buyer_email VARCHAR(120) NOT NULL, buyer_phone VARCHAR(20) NOT NULL, quantity INTEGER NOT NULL, amount INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'pending', transaction_id VARCHAR(255), access_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW(), paid_at TIMESTAMPTZ)`);
+ await pool.query(`CREATE TABLE IF NOT EXISTS events (id SERIAL PRIMARY KEY, image_url TEXT, name VARCHAR(150) NOT NULL, description TEXT, venue VARCHAR(150) NOT NULL, event_date TIMESTAMPTZ NOT NULL, ticket_price INTEGER NOT NULL, capacity INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'draft', organizer_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
+// ==========================================
+// BLOC 1 : BILLETTERIE PROFESSIONNELLE
+// ==========================================
+
+// Catégories de tickets (VIP, Standard, etc.)
+await pool.query(`CREATE TABLE IF NOT EXISTS ticket_categories (
+  id SERIAL PRIMARY KEY,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  name VARCHAR(100) NOT NULL,
+  price INTEGER NOT NULL CHECK (price >= 0),
+  quantity_total INTEGER NOT NULL CHECK (quantity_total >= 0),
+  quantity_sold INTEGER NOT NULL DEFAULT 0 CHECK (quantity_sold >= 0),
+  color VARCHAR(20) DEFAULT '#2563eb',
+  description TEXT,
+  display_order INTEGER DEFAULT 0,
+  created_at TIMESTAMP DEFAULT NOW()
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_categories_event ON ticket_categories(event_id)`);
+
+// Colonnes sur ticket_orders et tickets
+await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
+await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
+await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS valid_from TIMESTAMP`);
+
+// Traçabilité complète des scans (remplace/complète ticket_scans)
+await pool.query(`CREATE TABLE IF NOT EXISTS scan_logs (
+  id SERIAL PRIMARY KEY,
+  ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  scanned_at TIMESTAMP DEFAULT NOW(),
+  agent_id INTEGER,
+  agent_code VARCHAR(20),
+  agent_name VARCHAR(150),
+  device_info TEXT,
+  location VARCHAR(255),
+  result VARCHAR(20) NOT NULL,
+  ip_address VARCHAR(64)
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_event ON scan_logs(event_id, scanned_at DESC)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_ticket ON scan_logs(ticket_id)`);
+
+console.log("✅ Tables billetterie professionnelle prêtes");
+    await pool.query(`CREATE TABLE IF NOT EXISTS ticket_orders (id SERIAL PRIMARY KEY, order_code VARCHAR(20) UNIQUE NOT NULL, event_id INTEGER NOT NULL REFERENCES events(id), buyer_name VARCHAR(100) NOT NULL, buyer_email VARCHAR(120) NOT NULL, buyer_phone VARCHAR(20) NOT NULL, quantity INTEGER NOT NULL, amount INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'pending', transaction_id VARCHAR(255), access_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW(), paid_at TIMESTAMPTZ)`);
 await pool.query(`CREATE TABLE IF NOT EXISTS tickets (id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES ticket_orders(id), event_id INTEGER NOT NULL REFERENCES events(id), ticket_code VARCHAR(64) UNIQUE NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'valid', used_at TIMESTAMPTZ, used_by VARCHAR(150))`);
 await pool.query(`CREATE TABLE IF NOT EXISTS ticket_scans (id SERIAL PRIMARY KEY, event_id INTEGER NOT NULL, ticket_id INTEGER, code VARCHAR(64), result VARCHAR(20) NOT NULL, admin_email VARCHAR(150), scanned_at TIMESTAMPTZ DEFAULT NOW())`);
 await pool.query(`CREATE TABLE IF NOT EXISTS scanner_agents (event_id INTEGER NOT NULL, admin_id VARCHAR(100) NOT NULL, admin_email VARCHAR(150), first_seen TIMESTAMPTZ DEFAULT NOW(), last_seen TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (event_id, admin_id))`);
