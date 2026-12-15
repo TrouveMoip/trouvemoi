@@ -45,9 +45,21 @@ module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getC
         [String(transactionId), order.id]);
       if (!claimed.rows.length) { await client.query('ROLLBACK'); return { ok: false, reason: 'used' }; }
       await client.query(`UPDATE ticket_orders SET status = 'paid', transaction_id = $1, paid_at = NOW() WHERE id = $2`, [String(transactionId), order.id]);
-      for (let i = 0; i < order.quantity; i++) {
-        await client.query(`INSERT INTO tickets (order_id, event_id, ticket_code) VALUES ($1, $2, $3)`, [order.id, order.event_id, 'TM-' + newCode(10)]);
-      }
+      // Incrémenter quantity_sold de la catégorie si applicable
+if (order.category_id) {
+  await client.query(
+    `UPDATE ticket_categories SET quantity_sold = quantity_sold + $1 WHERE id = $2`,
+    [order.quantity, order.category_id]
+  );
+}
+     for (let i = 0; i < order.quantity; i++) {
+  await client.query(
+    `INSERT INTO tickets (order_id, event_id, ticket_code, category_id) VALUES ($1, $2, $3, $4)`,
+    [order.id, order.event_id, 'TM-' + newCode(10), order.category_id || null]
+  );
+}
+await client.query('COMMIT');
+return { ok: true };
       await client.query('COMMIT');
       return { ok: true };
     } catch (err) {
