@@ -1135,7 +1135,39 @@ async function salesByDay(eventId) {
   const agents = ag.rows.map(a => ({ n: Number(a.n), online: (Date.now() - new Date(a.last_seen).getTime()) < AGENT_ONLINE_SECONDS * 1000 }));
   const categories = await categoriesStats(ev.id);
   const daily = await salesByDay(ev.id);
-  return { sold: s.sold, validated: s.validated, duplicates: s.duplicates, remaining: Math.max(s.sold - s.validated, 0), agents, categories, daily };
+
+  // Liste des invités (pour événements privés)
+  let guests = [];
+  if (ev.is_private) {
+    const gRes = await pool.query(`
+      SELECT o.id, o.buyer_name, o.buyer_phone, o.order_code, o.created_at,
+             (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_count,
+             (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id) AS total_tickets,
+             (SELECT MIN(used_at) FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_at
+      FROM ticket_orders o 
+      WHERE o.event_id = $1 AND o.order_type = 'invitation'
+      ORDER BY o.created_at DESC
+    `, [ev.id]);
+    guests = gRes.rows.map(g => ({
+      name: g.buyer_name,
+      phone: g.buyer_phone,
+      order_code: g.order_code,
+      invited_at: g.created_at,
+      entered: g.used_count > 0,
+      used_at: g.used_at
+    }));
+  }
+
+  return { 
+    sold: s.sold, 
+    validated: s.validated, 
+    duplicates: s.duplicates, 
+    remaining: Math.max(s.sold - s.validated, 0), 
+    agents, categories, daily,
+    is_private: ev.is_private || false,
+    invitation_quota: ev.invitation_quota || 0,
+    guests
+  };
 }
 
   router.get('/organisateur/:token', async (req, res) => {
@@ -1166,18 +1198,64 @@ async function salesByDay(eventId) {
       `;
     }).join('') || '<p>Aucune catégorie définie.</p>';
 
+    // Section invitation pour événement privé
+    const guestRows = d.is_private ? d.guests.map(g => `
+      <tr style="border-bottom:1px solid #e2e8f0; ${g.entered ? 'background:#f0fdf4;' : ''}">
+        <td style="padding:10px;">${e(g.name)}</td>
+        <td style="padding:10px; font-family:monospace; font-size:13px;">${e(g.phone)}</td>
+        <td style="padding:10px;">${e(g.order_code)}</td>
+        <td style="padding:10px; font-weight:bold; color:${g.entered ? '#16a34a' : '#64748b'};">
+          ${g.entered ? '✅ Entré' : '⏳ Pas encore entré'}
+        </td>
+      </tr>
+    `).join('') : '';
+
+    const privateSection = d.is_private ? `
+      <div class="card" style="margin-top:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0;">🎟️ Invitations</h3>
+          <span style="font-size:20px; font-weight:bold; color:#8b5cf6;">
+            <span id="guestCount">${d.guests.length}</span> / ${d.invitation_quota}
+          </span>
+        </div>
+        <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden; margin-bottom:15px;">
+          <div id="guestProgress" style="width:${d.invitation_quota > 0 ? Math.round((d.guests.length / d.invitation_quota) * 100) : 0}%; height:100%; background:linear-gradient(90deg, #8b5cf6, #7c3aed); transition:width 0.5s;"></div>
+        </div>
+        <div style="overflow-x:auto; max-height:500px; overflow-y:auto;">
+          <table style="width:100%; font-size:13px; border-collapse:collapse;">
+            <thead>
+              <tr style="background:#f8fafc; position:sticky; top:0;">
+                <th style="padding:10px; text-align:left;">Invité</th>
+                <th style="padding:10px; text-align:left;">Téléphone</th>
+                <th style="padding:10px; text-align:left;">Code</th>
+                <th style="padding:10px; text-align:left;">Statut</th>
+              </tr>
+            </thead>
+            <tbody id="guestList">
+              ${guestRows || '<tr><td colspan="4" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ` : '';
+
     res.send(page("Suivi de l'événement", `<section style="max-width:640px;margin:20px auto;">
-      <h1 style="font-size:22px;">📊 ${e(ev.name)}</h1><p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
+      <h1 style="font-size:22px;">📊 ${e(ev.name)} ${d.is_private ? '🔒' : ''}</h1>
+      <p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
       
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        ${box('sold', '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
+        ${box('sold', d.is_private ? '🎟️ Invitations envoyées' : '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
         ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
       </div>
       
+      ${privateSection}
+      
+      ${!d.is_private ? `
       <div class="card" style="margin-top:12px;">
         <h3>🎟️ Détail par catégorie</h3>
         ${catRows}
       </div>
+      ` : ''}
       
       <div class="card" style="margin-top:12px;">
         <h3>📈 Évolution des ventes (par jour)</h3>
@@ -1192,6 +1270,7 @@ async function salesByDay(eventId) {
     <script>
     (function(){
       var url = ${JSON.stringify('/organisateur/' + req.params.token + '/data')};
+      var isPrivate = ${JSON.stringify(!!d.is_private)};
       
       // Graphique
       var dailyData = ${JSON.stringify(d.daily)};
@@ -1204,44 +1283,68 @@ async function salesByDay(eventId) {
         data: {
           labels: labels,
           datasets: [
-            { label: 'Billets vendus', data: tickets, borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true },
-            { label: 'Recette (FCFA)', data: revenues, borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.1)', tension: 0.3, yAxisID: 'y1' }
+            { label: isPrivate ? 'Invitations' : 'Billets vendus', data: tickets, borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true }
           ]
         },
         options: {
           responsive: true,
           plugins: { legend: { position: 'bottom' } },
-          scales: {
-            y: { beginAtZero: true, position: 'left' },
-            y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false } }
-          }
+          scales: { y: { beginAtZero: true } }
         }
       });
       
       function render(d) {
         ['sold','validated','remaining','duplicates'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
         var box = document.getElementById('agents'); box.textContent = '';
-        if (!d.agents.length) { box.textContent = 'Aucun agent.'; return; }
-        d.agents.forEach(function(a){ var p = document.createElement('div'); p.textContent = (a.online ? '🟢 ' : '⚪ ') + 'Agent ' + a.n + (a.online ? ' connecté' : ' hors ligne'); box.appendChild(p); });
+        if (!d.agents.length) { box.textContent = 'Aucun agent.'; } 
+        else {
+          d.agents.forEach(function(a){ 
+            var p = document.createElement('div'); 
+            p.textContent = (a.online ? '🟢 ' : '⚪ ') + 'Agent ' + a.n + (a.online ? ' connecté' : ' hors ligne'); 
+            box.appendChild(p); 
+          });
+        }
+        
+        // Mise à jour liste invités
+        if (isPrivate && d.guests) {
+          document.getElementById('guestCount').textContent = d.guests.length;
+          var pct = d.invitation_quota > 0 ? Math.round((d.guests.length / d.invitation_quota) * 100) : 0;
+          document.getElementById('guestProgress').style.width = pct + '%';
+          
+          var tbody = document.getElementById('guestList');
+          if (!d.guests.length) {
+            tbody.innerHTML = '<tr><td colspan="4" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>';
+          } else {
+            tbody.innerHTML = d.guests.map(function(g){
+              return '<tr style="border-bottom:1px solid #e2e8f0;' + (g.entered ? 'background:#f0fdf4;' : '') + '">' +
+                '<td style="padding:10px;">' + g.name.replace(/[<>&]/g, '') + '</td>' +
+                '<td style="padding:10px; font-family:monospace; font-size:13px;">' + g.phone + '</td>' +
+                '<td style="padding:10px;">' + g.order_code + '</td>' +
+                '<td style="padding:10px; font-weight:bold; color:' + (g.entered ? '#16a34a' : '#64748b') + ';">' +
+                  (g.entered ? '✅ Entré' : '⏳ Pas encore entré') + '</td>' +
+              '</tr>';
+            }).join('');
+          }
+        }
       }
+      
       function load() { 
         fetch(url, { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ 
           if (!d.error) { 
             render(d);
-            // Mise à jour du graphique
             chart.data.labels = d.daily.map(function(x){ return x.day; });
             chart.data.datasets[0].data = d.daily.map(function(x){ return x.tickets; });
-            chart.data.datasets[1].data = d.daily.map(function(x){ return x.revenue; });
             chart.update();
           }
         }).catch(function(){}); 
       }
-      render(${JSON.stringify(d)}); setInterval(load, 15000);
+      
+      render(${JSON.stringify(d)}); 
+      setInterval(load, 15000);
     })();
     </script>`, null));
   } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
 });
-
   router.post('/admin/billetterie/:id(\\d+)/agents', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const name = String(req.body.name || '').trim().slice(0, 100);
