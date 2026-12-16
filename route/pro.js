@@ -4,7 +4,7 @@ const crypto = require('crypto');
 module.exports = function(pool, page, getConnectedPro, escapeHtml, upload, uploadToCloudinary, clearRateLimit, takeRateLimit, setProCookie, clearProCookie, generateUniqueProCode, logAdminAction, OFFER_DURATION_DAYS, deleteFromCloudinary, cleanBeninPhone, APP_URL, sendSMS, verifyOTP, safeCoord, verifyKkiapayTransaction) {
   const router = express.Router();
 
-  // ✅ VIGILE CSRF : vérifie le jeton sur tous les POST
+  // ✅ VIGILE CSRF : vérifie le jeton sur tous les POST  
   async function verifyProCsrf(req, res, next) {
     if (req.method !== 'POST') return next();
     if (req.path === '/login' || req.path.endsWith('/logout') || req.path === '/reinitialiser' || req.path === '/verifier-code-pro' || req.path.startsWith('/api/')) return next();
