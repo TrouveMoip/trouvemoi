@@ -1368,5 +1368,245 @@ router.post("/promotions/annuler", async (req, res) => {
   
   res.redirect(303, "/mon-espace-pro/promotions");
 });
+
+  // ==========================================
+// WALLET : MON SOLDE, RECHARGE, TRANSFERT
+// ==========================================
+router.get('/solde', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  const recharge = Number(pro.recharge_balance || 0);
+  const parrainage = Number(pro.referral_balance || 0);
+  const total = recharge + parrainage;
+  
+  // Historique des 50 derniers mouvements
+  const historyRes = await pool.query(`
+    SELECT type, amount, balance_recharge_after, balance_parrainage_after, description, created_at
+    FROM wallet_transactions 
+    WHERE pro_id = $1 
+    ORDER BY created_at DESC 
+    LIMIT 50
+  `, [pro.id]);
+  
+  const typeLabels = {
+    'recharge': { label: '💳 Recharge', color: '#10b981', sign: '+' },
+    'debit': { label: '💸 Débit', color: '#ef4444', sign: '−' },
+    'credit_parrainage': { label: '🎁 Parrainage', color: '#8b5cf6', sign: '+' },
+    'transfert': { label: '🔄 Transfert', color: '#3b82f6', sign: '' }
+  };
+  
+  const historyRows = historyRes.rows.map(t => {
+    const tl = typeLabels[t.type] || { label: t.type, color: '#64748b', sign: '' };
+    return `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:10px; font-size:12px; color:#64748b;">${new Date(t.created_at).toLocaleString('fr-FR')}</td>
+        <td style="padding:10px;"><span style="background:${tl.color}20; color:${tl.color}; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">${tl.label}</span></td>
+        <td style="padding:10px; font-weight:bold; color:${tl.color};">${tl.sign}${t.amount.toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:12px; color:#475569;">${escapeHtml(t.description || '')}</td>
+        <td style="padding:10px; font-size:11px; color:#64748b; text-align:right;">
+          R: ${Number(t.balance_recharge_after).toLocaleString('fr-FR')} F<br>P: ${Number(t.balance_parrainage_after).toLocaleString('fr-FR')} F
+        </td>
+      </tr>
+    `;
+  }).join('');
+  
+  const success = req.query.success === '1' ? req.query.amount : null;
+  const error = req.query.error ? decodeURIComponent(req.query.error) : '';
+  
+  const amounts = [1000, 2000, 5000, 10000, 20000, 50000];
+  const amountButtons = amounts.map(a => `
+    <button type="button" onclick="recharger(${a})" style="padding:16px 20px; font-size:16px; font-weight:bold; border:2px solid #10b981; background:white; color:#10b981; border-radius:10px; cursor:pointer;">
+      ${a.toLocaleString('fr-FR')} F
+    </button>
+  `).join('');
+  
+  res.send(page("Mon Solde", `
+    <section class="card" style="max-width:700px; margin:20px auto;">
+      
+      ${success ? `<div style="background:#f0fdf4; border:2px solid #10b981; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#065f46;">✅ Recharge réussie ! +${Number(success).toLocaleString('fr-FR')} FCFA ajoutés à votre solde.</strong></div>` : ''}
+      ${error ? `<div style="background:#fef2f2; border:2px solid #ef4444; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#991b1b;">❌ ${escapeHtml(error)}</strong></div>` : ''}
+      
+      <h1 style="margin-top:0; text-align:center;">💳 Mon Solde</h1>
+      
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:20px;">
+        <div style="background:#eff6ff; padding:15px; border-radius:12px; text-align:center;">
+          <div style="font-size:11px; color:#64748b; text-transform:uppercase;">Rechargé</div>
+          <div style="font-size:24px; font-weight:900; color:#1e40af;">${recharge.toLocaleString('fr-FR')} F</div>
+        </div>
+        <div style="background:#faf5ff; padding:15px; border-radius:12px; text-align:center;">
+          <div style="font-size:11px; color:#64748b; text-transform:uppercase;">Parrainage</div>
+          <div style="font-size:24px; font-weight:900; color:#8b5cf6;">${parrainage.toLocaleString('fr-FR')} F</div>
+        </div>
+        <div style="background:#f0fdf4; padding:15px; border-radius:12px; text-align:center; border:2px solid #10b981;">
+          <div style="font-size:11px; color:#065f46; text-transform:uppercase; font-weight:bold;">Total utilisable</div>
+          <div style="font-size:26px; font-weight:900; color:#10b981;">${total.toLocaleString('fr-FR')} F</div>
+        </div>
+      </div>
+      
+      ${parrainage > 0 ? `
+        <div style="background:#faf5ff; padding:15px; border-radius:10px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <strong>🎁 Solde de parrainage : ${parrainage.toLocaleString('fr-FR')} FCFA</strong>
+            <p style="margin:5px 0 0; font-size:12px; color:#64748b;">Basculez-le vers votre solde principal pour l'utiliser.</p>
+          </div>
+          <form method="POST" action="/mon-espace-pro/solde/transferer" style="margin:0;">
+            <button type="submit" class="button" style="background:#8b5cf6; margin:0; padding:10px 20px; font-size:14px;">🔄 Basculer vers rechargé</button>
+          </form>
+        </div>
+      ` : ''}
+      
+      <div style="background:#f8fafc; padding:20px; border-radius:12px; margin-bottom:20px;">
+        <h3 style="margin-top:0;">💳 Recharger mon compte</h3>
+        <p style="font-size:13px; color:#64748b; margin-bottom:15px;">Choisissez un montant. Vous serez redirigé vers le paiement sécurisé Kkiapay (Mobile Money).</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">
+          ${amountButtons}
+        </div>
+        <p style="font-size:12px; color:#64748b; margin-top:15px; margin-bottom:0;">
+          💡 <strong>Astuce :</strong> Rechargez une fois pour plusieurs mois. Le renouvellement de 600 F/mois sera prélevé automatiquement tant qu'il y a du solde.
+        </p>
+      </div>
+      
+      <div style="margin-top:30px;">
+        <h3>📋 Historique des mouvements</h3>
+        ${historyRows ? `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead><tr style="background:#f8fafc;"><th style="padding:10px; text-align:left;">Date</th><th style="padding:10px; text-align:left;">Type</th><th style="padding:10px; text-align:left;">Montant</th><th style="padding:10px; text-align:left;">Description</th><th style="padding:10px; text-align:right;">Solde après</th></tr></thead>
+          <tbody>${historyRows}</tbody>
+        </table></div>` : '<p style="color:#64748b;">Aucun mouvement pour le moment.</p>'}
+      </div>
+      
+      <p style="text-align:center; margin-top:20px;"><a href="/mon-espace-pro" style="color:#64748b;">← Retour à mon espace</a></p>
+    </section>
+    
+    <script src="https://cdn.kkiapay.me/k.js"></script>
+    <script>
+      function recharger(amount) {
+        openKkiapayWidget({
+          amount: amount,
+          api_key: "${process.env.KKIAPAY_PUBLIC_KEY || ''}",
+          sandbox: ${process.env.KKIAPAY_SANDBOX === 'true'},
+          data: "RECHARGE",
+          name: "${escapeHtml(pro.full_name || '')}",
+          email: "${escapeHtml(pro.contact_email || '')}",
+          phone: "${escapeHtml(pro.phone || '')}"
+        });
+      }
+      
+      addSuccessListener(function(response) {
+        if (response && response.transactionId) {
+          location.href = '/mon-espace-pro/solde/verifier?transaction_id=' + encodeURIComponent(response.transactionId);
+        }
+      });
+    </script>
+  `, pro));
+});
+
+// --- VÉRIFICATION DU PAIEMENT KKIAPAY ---
+router.get('/solde/verifier', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  const transactionId = String(req.query.transaction_id || '').trim();
+  if (!transactionId) return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Transaction manquante'));
+  
+  const verification = await verifyKkiapayTransaction(transactionId, 100);
+  if (!verification.success) {
+    return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Paiement non confirmé. Si vous avez été débité, contactez-nous avec la réf : ' + transactionId.slice(0, 20)));
+  }
+  
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['recharge-' + transactionId]);
+    
+    const claimed = await client.query(
+      `INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'recharge', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`,
+      [transactionId, pro.id]
+    );
+    if (!claimed.rows.length) {
+      await client.query('ROLLBACK');
+      return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Cette transaction a déjà été utilisée'));
+    }
+    
+    const amount = Math.floor(Number(verification.amount || 0));
+    if (amount < 100) {
+      await client.query('ROLLBACK');
+      return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Montant invalide'));
+    }
+    
+    const updated = await client.query(
+      `UPDATE professional_applications 
+       SET recharge_balance = COALESCE(recharge_balance, 0) + $1 
+       WHERE id = $2 
+       RETURNING recharge_balance, referral_balance`,
+      [amount, pro.id]
+    );
+    
+    await client.query(
+      `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
+       VALUES ($1, 'recharge', $2, $3, $4, 'Recharge Mobile Money', $5)`,
+      [pro.id, amount, updated.rows[0].recharge_balance, updated.rows[0].referral_balance, transactionId]
+    );
+    
+    await client.query('COMMIT');
+    return res.redirect(303, '/mon-espace-pro/solde?success=1&amount=' + amount);
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Recharge verify error:', e);
+    return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Erreur technique'));
+  } finally {
+    client.release();
+  }
+});
+
+// --- TRANSFERT PARRAINAGE → RECHARGÉ ---
+router.post('/solde/transferer', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['transfer-' + pro.id]);
+    
+    const cur = await client.query(
+      `SELECT referral_balance FROM professional_applications WHERE id = $1 FOR UPDATE`,
+      [pro.id]
+    );
+    const parrainage = Number(cur.rows[0].referral_balance || 0);
+    
+    if (parrainage <= 0) {
+      await client.query('ROLLBACK');
+      return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Aucun solde de parrainage à transférer'));
+    }
+    
+    const updated = await client.query(
+      `UPDATE professional_applications 
+       SET recharge_balance = COALESCE(recharge_balance, 0) + $1,
+           referral_balance = 0
+       WHERE id = $2 
+       RETURNING recharge_balance, referral_balance`,
+      [parrainage, pro.id]
+    );
+    
+    await client.query(
+      `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
+       VALUES ($1, 'transfert', $2, $3, $4, $5, 'transfert-parrainage')`,
+      [pro.id, parrainage, updated.rows[0].recharge_balance, updated.rows[0].referral_balance, `Transfert de ${parrainage} F de parrainage vers recharge`]
+    );
+    
+    await client.query('COMMIT');
+    return res.redirect(303, '/mon-espace-pro/solde');
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Transfer error:', e);
+    return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Erreur technique'));
+  } finally {
+    client.release();
+  }
+});
   return router;
 };
