@@ -1763,7 +1763,7 @@ router.get('/solde', async (req, res) => {
               confirmButtonText: 'OK',
               confirmButtonColor: '#10b981'
             }).then(() => {
-              setTimeout(() => location.reload(), 3000);
+              setTimeout(() => location.reload(), 3000); 
             });
           } else {
             Swal.fire('Erreur', data.error || 'Échec', 'error');
