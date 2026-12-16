@@ -117,6 +117,7 @@ return { ok: true };
     }
 
     const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
+    const success = req.query.success ? `<p style="color:#065f46;font-weight:bold;background:#f0fdf4;padding:10px;border-radius:8px;">✅ ${e(String(req.query.success).slice(0, 200))}</p>` : '';
 
     // Construction des blocs de catégories avec barre de progression
     let categoriesHtml = '';
