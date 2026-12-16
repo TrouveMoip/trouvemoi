@@ -2512,6 +2512,23 @@ await pool.query(`
     
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
+    // --- BLOC 8 : WALLET PRÉPAYÉ ---
+await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS recharge_balance INTEGER DEFAULT 0`);
+
+await pool.query(`CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id SERIAL PRIMARY KEY,
+  pro_id INTEGER NOT NULL REFERENCES professional_applications(id) ON DELETE CASCADE,
+  type VARCHAR(30) NOT NULL,
+  amount INTEGER NOT NULL,
+  balance_recharge_after INTEGER NOT NULL DEFAULT 0,
+  balance_parrainage_after INTEGER NOT NULL DEFAULT 0,
+  description TEXT,
+  reference VARCHAR(255),
+  created_at TIMESTAMP DEFAULT NOW()
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_wallet_transactions_pro ON wallet_transactions(pro_id, created_at DESC)`);
+
+console.log("✅ Tables Wallet prépayé prêtes");
     // ---ÉVÉNEMENTS PRIVÉS + INVITATIONS ---
 await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
     // ---: ANNULATIONS / REPORTS ---
