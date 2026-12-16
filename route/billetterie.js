@@ -91,7 +91,15 @@ return { ok: true };
 
   router.get('/billetterie/:id(\\d+)', async (req, res) => {
   try {
-    const r = await pool.query(`SELECT * FROM events WHERE id = $1 AND status = 'published' AND COALESCE(is_private, false) = false`, [req.params.id]);
+    const r = await pool.query(`
+  SELECT * FROM events 
+  WHERE id = $1 
+    AND status = 'published' 
+    AND (
+      COALESCE(is_private, false) = false 
+      OR (is_private = true AND is_public_visible = true)
+    )
+`, [req.params.id]);
     const ev = r.rows[0];
     if (!ev) return res.status(404).send(msgPage('Événement introuvable', '<p>Cet événement n\'existe pas ou n\'est plus en vente.</p>'));
 
@@ -182,7 +190,36 @@ return { ok: true };
       ${categoriesHtml ? `<h3>🎟️ Choisissez votre catégorie</h3>${categoriesHtml}` : `<p>🎟️ Prix : <strong>${e(fmtMoney(ev.ticket_price))}</strong> / billet · Places restantes : <strong>${Math.max(remainingTotal, 0)}</strong></p>`}
       
       ${err}
-      ${form}
+     ${ev.is_private && ev.is_public_visible ? `
+  <div style="background:#f0f9ff; border:2px solid #0ea5e9; padding:20px; border-radius:12px; margin:20px 0;">
+    <div style="text-align:center;">
+      <div style="font-size:40px; margin-bottom:10px;">💌</div>
+      <h3 style="margin:0 0 10px; color:#0c4a6e;">Événement sur invitation</h3>
+      <p style="font-size:14px; color:#475569; margin-bottom:15px;">
+        Cet événement est privé. Pour recevoir une invitation, veuillez contacter l'organisateur.
+      </p>
+    </div>
+    
+    ${ev.contact_mode === 'form' ? `
+      <form method="POST" action="/billetterie/${ev.id}/demande-invitation" style="background:white; padding:20px; border-radius:12px;">
+        <h4 style="margin-top:0;">Demander une invitation</h4>
+        <label style="font-size:13px;font-weight:bold;">Votre nom *</label>
+        <input name="name" required maxlength="150" placeholder="Ex: Jean Dupont" style="width:100%;padding:12px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+        <label style="font-size:13px;font-weight:bold;">Votre téléphone *</label>
+        <input name="phone" required maxlength="20" pattern="01[0-9]{8}" placeholder="01XXXXXXXX" style="width:100%;padding:12px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+        <label style="font-size:13px;font-weight:bold;">Message (optionnel)</label>
+        <textarea name="message" rows="3" maxlength="500" placeholder="Expliquez pourquoi vous souhaitez participer..." style="width:100%;padding:12px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;"></textarea>
+        <button type="submit" class="button" style="width:100%; background:#0ea5e9;">📩 Envoyer ma demande</button>
+      </form>
+    ` : ev.contact_whatsapp ? `
+      <div style="text-align:center;">
+        <a href="https://wa.me/${ev.contact_whatsapp.replace(/[^0-9]/g, '')}?text=${encodeURIComponent('Bonjour, je souhaite recevoir une invitation pour : ' + ev.name)}" target="_blank" class="button whatsapp" style="display:inline-block; background:#25d366; color:white; text-decoration:none; padding:14px 28px; border-radius:10px; font-weight:bold;">
+          💬 Contacter l'organisateur sur WhatsApp
+        </a>
+      </div>
+    ` : '<p style="text-align:center; color:#64748b; font-size:13px;">Contact : veuillez contacter l\'organisateur directement.</p>'}
+  </div>
+` : `${err}${form}`}
     </section>
     
     <script>
@@ -195,6 +232,42 @@ return { ok: true };
     </script>
     `, null, { canonical: '/billetterie/' + ev.id }));
   } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
+});
+
+  // --- RÉCEPTION DEMANDE D'INVITATION (par formulaire) ---
+router.post('/billetterie/:id(\\d+)/demande-invitation', async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const name = String(req.body.name || '').trim().slice(0, 150);
+  const phone = String(req.body.phone || '').replace(/[^\d]/g, '').slice(0, 20);
+  const message = String(req.body.message || '').trim().slice(0, 500);
+  
+  if (name.length < 2 || !/^01[0-9]{8}$/.test(phone)) {
+    return res.redirect(303, '/billetterie/' + eventId + '?err=' + encodeURIComponent('Informations invalides'));
+  }
+  
+  const evRes = await pool.query(`SELECT * FROM events WHERE id = $1 AND is_private = true AND is_public_visible = true AND contact_mode = 'form'`, [eventId]);
+  const ev = evRes.rows[0];
+  if (!ev) return res.redirect(303, '/billetterie/' + eventId + '?err=' + encodeURIComponent('Événement introuvable'));
+  
+  // Envoyer email à l'organisateur
+  if (ev.contact_email) {
+    try {
+      const html = `
+        <h2>💌 Nouvelle demande d'invitation</h2>
+        <p><strong>Événement :</strong> ${ev.name}</p>
+        <p><strong>Nom :</strong> ${name}</p>
+        <p><strong>Téléphone :</strong> ${phone}</p>
+        ${message ? `<p><strong>Message :</strong> ${message}</p>` : ''}
+        <hr>
+        <p style="color:#64748b;font-size:13px;">Pour envoyer une invitation à cette personne, utilisez votre lien d'organisation : <a href="${process.env.APP_URL || 'https://trouvemoi.bj'}/organisateur/${ev.organizer_token}">Espace organisateur</a></p>
+      `;
+      await sendEmailInfobip(ev.contact_email, `💌 Demande d'invitation - ${ev.name}`, html);
+    } catch (e) {
+      console.error("Erreur envoi demande invitation:", e);
+    }
+  }
+  
+  res.redirect(303, '/billetterie/' + eventId + '?success=' + encodeURIComponent('Votre demande a été envoyée. L\'organisateur vous contactera bientôt.'));
 });
   
 router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
