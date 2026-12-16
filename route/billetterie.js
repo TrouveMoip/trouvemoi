@@ -220,7 +220,7 @@ return { ok: true };
       </div>
     ` : '<p style="text-align:center; color:#64748b; font-size:13px;">Contact : veuillez contacter l\'organisateur directement.</p>'}
   </div>
-` : `${err}${form}`}
+ ` : `${err}${success}${form}`}
     </section>
     
     <script>
