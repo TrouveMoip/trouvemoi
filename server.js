@@ -2685,6 +2685,18 @@ await pool.query(`CREATE TABLE IF NOT EXISTS wallet_transactions (
   reference VARCHAR(255),
   created_at TIMESTAMP DEFAULT NOW()
 )`);
+    // --- BLOC 8C : TRÉSORERIE ADMIN ---
+await pool.query(`CREATE TABLE IF NOT EXISTS treasury_snapshots (
+  id SERIAL PRIMARY KEY,
+  kkiapay_balance INTEGER NOT NULL DEFAULT 0,
+  bank_balance INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_by INTEGER REFERENCES admin_users(id),
+  created_at TIMESTAMP DEFAULT NOW()
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_treasury_snapshots_created ON treasury_snapshots(created_at DESC)`);
+
+console.log("✅ Table treasury_snapshots prête");
 await pool.query(`CREATE INDEX IF NOT EXISTS idx_wallet_transactions_pro ON wallet_transactions(pro_id, created_at DESC)`);
 
 console.log("✅ Tables Wallet prépayé prêtes");
