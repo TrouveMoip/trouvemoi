@@ -1872,7 +1872,23 @@ async function salesByDay(eventId) {
           }
         }).catch(function(){}); 
       }
-      
+      window.revoquer = async function(guestId, name) {
+  if (!confirm('Révoquer l\'invitation de ' + name + ' ? Cette personne ne pourra plus entrer le jour J.')) return;
+  try {
+    const res = await fetch('/organisateur/' + window.location.pathname.split('/').pop() + '/revoquer/' + guestId, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    const d = await res.json();
+    if (d.ok) {
+      location.reload();
+    } else {
+      alert('Erreur: ' + (d.error || 'inconnue'));
+    }
+  } catch (e) {
+    alert('Erreur réseau');
+  }
+};
       render(${JSON.stringify(d)}); 
       setInterval(load, 15000);
     })();
@@ -1908,6 +1924,32 @@ async function salesByDay(eventId) {
     <p style="font-size:13px;color:#b91c1c;"><strong>⚠️ Ce code ne sera plus jamais affiché.</strong> Notez-le immédiatement.</p>
     <p><a href="/admin/billetterie/${eventId}" class="button">Retour à l'événement</a></p>
   </section>`, null));
+});
+
+  router.post('/organisateur/:token/revoquer/:orderId(\\d+)', async (req, res) => {
+  try {
+    const o = await loadOrganizerEvent(req.params.token);
+    if (!o.ev) return res.status(404).json({ ok: false, error: 'Lien invalide' });
+    
+    const orderId = parseInt(req.params.orderId, 10);
+    const eventId = o.ev.id;
+    
+    // Vérifier que la commande appartient bien à cet événement
+    const orderRes = await pool.query(`SELECT id FROM ticket_orders WHERE id = $1 AND event_id = $2`, [orderId, eventId]);
+    if (!orderRes.rows.length) return res.status(404).json({ ok: false, error: 'Commande introuvable' });
+    
+    // Révoquer tous les tickets de cette commande
+    await pool.query(
+      `UPDATE tickets SET is_revoked = true, revoked_at = NOW(), revoked_reason = 'Révoqué par l''organisateur' WHERE order_id = $1 AND event_id = $2`,
+      [orderId, eventId]
+    );
+    
+    await logAdminAction('ticket_revoked_organizer', 'ticket', orderId, `Révoqué depuis lien organisateur pour événement ${eventId}`);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Erreur révocation:', e);
+    res.status(500).json({ ok: false, error: 'Erreur technique' });
+  }
 });
 
 router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
