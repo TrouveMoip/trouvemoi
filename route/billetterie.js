@@ -654,9 +654,9 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
 
     let result, extra = {}, ticketId = null;
     const ticketCheck = await pool.query(
-      `SELECT id, order_id, status, used_at, valid_from FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
-      [code, eventId]
-    );
+  `SELECT id, order_id, status, used_at, valid_from, is_revoked, revoked_reason FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
+  [code, eventId]
+);
 
     if (!ticketCheck.rows.length) {
       result = 'invalid';
@@ -880,9 +880,9 @@ async function notifyAllBuyers(eventId, subject, messageText) {
 
     // 2. Vérifier le valid_from spécifique du ticket + statut valide
     const ticketCheck = await pool.query(
-      `SELECT id, order_id, status, used_at, valid_from FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
-      [code, eventId]
-    );
+  `SELECT id, order_id, status, used_at, valid_from, is_revoked, revoked_reason FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
+  [code, eventId]
+);
 
     if (!ticketCheck.rows.length) {
       result = 'invalid';
