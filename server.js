@@ -72,6 +72,76 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
   );
   console.log("✅ Promotion payée, en attente de validation Admin");
 }
+    else if (description.startsWith("RECHARGE|")) {
+  const proId = parseInt(description.split("|")[1], 10);
+  if (!Number.isInteger(proId)) {
+    console.error("RECHARGE: proId invalide");
+    return res.status(200).json({ received: true, error: "invalid_pro" });
+  }
+  
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['recharge-' + paymentId]);
+    
+    const claimed = await client.query(
+      `INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'recharge', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`,
+      [paymentId, proId]
+    );
+    if (!claimed.rows.length) {
+      await client.query("ROLLBACK");
+      console.log("RECHARGE: transaction déjà utilisée", paymentId);
+      return res.status(200).json({ received: true, already: true });
+    }
+    
+    const amount = Math.floor(Number(verification.amount || 0));
+    if (amount < 100) {
+      await client.query("ROLLBACK");
+      console.log("RECHARGE: montant invalide", amount);
+      return res.status(200).json({ received: true, error: "amount" });
+    }
+    
+    const updated = await client.query(
+      `UPDATE professional_applications 
+       SET recharge_balance = COALESCE(recharge_balance, 0) + $1 
+       WHERE id = $2 
+       RETURNING recharge_balance, referral_balance, full_name, contact_email, phone`,
+      [amount, proId]
+    );
+    
+    if (!updated.rows.length) {
+      await client.query("ROLLBACK");
+      return res.status(200).json({ received: true, error: "pro_not_found" });
+    }
+    
+    await client.query(
+      `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
+       VALUES ($1, 'recharge', $2, $3, $4, 'Recharge Mobile Money (SasPay)', $5)`,
+      [proId, amount, updated.rows[0].recharge_balance, updated.rows[0].referral_balance, paymentId]
+    );
+    
+    await client.query("COMMIT");
+    
+    console.log(`✅ Recharge SasPay validée: pro #${proId} +${amount} FCFA (nouveau solde: ${updated.rows[0].recharge_balance} FCFA)`);
+    
+    // Notification au pro
+    const pro = updated.rows[0];
+    const msg = `Votre recharge de ${amount.toLocaleString('fr-FR')} FCFA a été créditée. Nouveau solde : ${updated.rows[0].recharge_balance.toLocaleString('fr-FR')} FCFA.`;
+    if (pro.contact_email) {
+      try {
+        await sendEmailInfobip(pro.contact_email, "✅ Recharge confirmée", `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`);
+      } catch (e) {}
+    }
+    
+    return res.status(200).json({ received: true, processed: true });
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur webhook RECHARGE:", e.message);
+    return res.status(200).json({ received: true, error: "exception" });
+  } finally {
+    client.release();
+  }
+}
     return res.status(200).json({ received: true, processed: true });
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
