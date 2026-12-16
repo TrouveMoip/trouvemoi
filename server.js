@@ -2798,6 +2798,16 @@ await pool.query(`CREATE TABLE IF NOT EXISTS ticket_categories (
   created_at TIMESTAMP DEFAULT NOW()
 )`);
 await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_categories_event ON ticket_categories(event_id)`);
+    // --- BLOC 10 : ÉVÉNEMENTS PRIVÉS PUBLICS + RÉVOCATION ---
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_public_visible BOOLEAN DEFAULT false`);
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_mode VARCHAR(20) DEFAULT 'whatsapp'`);
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_whatsapp VARCHAR(50)`);
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255)`);
+await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS is_revoked BOOLEAN DEFAULT false`);
+await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP`);
+await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_reason TEXT`);
+
+console.log("✅ Colonnes événements privés publics prêtes");
 
 // Colonnes sur ticket_orders et tickets
 await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
