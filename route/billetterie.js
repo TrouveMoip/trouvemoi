@@ -1756,11 +1756,12 @@ async function salesByDay(eventId) {
           <table style="width:100%; font-size:13px; border-collapse:collapse;">
             <thead>
               <tr style="background:#f8fafc; position:sticky; top:0;">
-                <th style="padding:10px; text-align:left;">Invité</th>
-                <th style="padding:10px; text-align:left;">Téléphone</th>
-                <th style="padding:10px; text-align:left;">Code</th>
-                <th style="padding:10px; text-align:left;">Statut</th>
-              </tr>
+  <th style="padding:10px; text-align:left;">Invité</th>
+  <th style="padding:10px; text-align:left;">Téléphone</th>
+  <th style="padding:10px; text-align:left;">Code</th>
+  <th style="padding:10px; text-align:left;">Statut</th>
+  <th style="padding:10px; text-align:left;">Action</th>
+</tr>
             </thead>
             <tbody id="guestList">
               ${guestRows || '<tr><td colspan="4" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>'}
