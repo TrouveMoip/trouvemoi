@@ -1913,5 +1913,229 @@ router.get("/exports/clients.csv", requireAdmin, async (req, res) => {
   res.set('Content-Disposition', `attachment; filename="clients_trouvemoi_${new Date().toISOString().slice(0,10)}.csv"`);
   res.send(csv);
 });
+
+  // ==========================================
+// BLOC 8C : TRÉSORERIE ADMIN
+// ==========================================
+router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
+  try {
+    const csrf = getCsrf(req);
+    
+    // 1. Dernier snapshot manuel
+    const lastSnap = await pool.query(`SELECT * FROM treasury_snapshots ORDER BY created_at DESC LIMIT 1`);
+    const snapshot = lastSnap.rows[0] || { kkiapay_balance: 0, bank_balance: 0, created_at: null };
+    const tresorerie = Number(snapshot.kkiapay_balance) + Number(snapshot.bank_balance);
+    
+    // 2. Float : somme des soldes pros (recharge + parrainage)
+    const floatRes = await pool.query(`
+      SELECT COALESCE(SUM(COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)), 0)::int AS total
+      FROM professional_applications WHERE status = 'approved'
+    `);
+    const float = Number(floatRes.rows[0].total);
+    
+    // 3. CA du mois en cours
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+    
+    // CA = inscriptions payées ce mois + promos payées ce mois + abonnements consommés ce mois (wallet debits + subscription_payments)
+    const insMonth = await pool.query(`
+      SELECT COALESCE(SUM(payment_amount), 0)::int AS total
+      FROM professional_applications
+      WHERE payment_status = 'paid' AND created_at >= $1
+    `, [monthStart]);
+    
+    const promosMonth = await pool.query(`
+      SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0)::int AS total
+      FROM promotions
+      WHERE status IN ('pending_admin', 'active', 'expired', 'cancelled', 'suspended') AND created_at >= $1
+    `, [monthStart]);
+    
+    const subsMonth = await pool.query(`
+      SELECT COALESCE(SUM(amount), 0)::int AS total
+      FROM subscription_payments WHERE created_at >= $1
+    `, [monthStart]);
+    
+    const walletDebitsMonth = await pool.query(`
+      SELECT COALESCE(SUM(amount), 0)::int AS total
+      FROM wallet_transactions WHERE type = 'debit' AND created_at >= $1
+    `, [monthStart]);
+    
+    const agencesMonth = await pool.query(`
+      SELECT COALESCE(COUNT(*), 0)::int * 1500 AS total
+      FROM agencies WHERE status = 'approved' AND created_at >= $1
+    `, [monthStart]);
+    
+    const caMois = Number(insMonth.rows[0].total) + Number(promosMonth.rows[0].total) + Number(subsMonth.rows[0].total) + Number(walletDebitsMonth.rows[0].total) + Number(agencesMonth.rows[0].total);
+    
+    // 4. Provision impôts 25%
+    const provision = Math.round(caMois * 0.25);
+    
+    // 5. Disponible réel
+    const disponible = tresorerie - float - provision;
+    
+    // 6. Historique des snapshots (10 derniers)
+    const historySnaps = await pool.query(`
+      SELECT ts.*, au.email AS admin_email
+      FROM treasury_snapshots ts
+      LEFT JOIN admin_users au ON au.id = ts.created_by
+      ORDER BY ts.created_at DESC LIMIT 10
+    `);
+    
+    // 7. Contrôle cohérence : somme des mouvements wallet
+    const consistencyCheck = await pool.query(`
+      SELECT 
+        COALESCE(SUM(CASE WHEN type = 'recharge' THEN amount ELSE 0 END), 0)::int AS total_recharges,
+        COALESCE(SUM(CASE WHEN type = 'debit' THEN amount ELSE 0 END), 0)::int AS total_debits,
+        COALESCE(SUM(CASE WHEN type = 'credit_parrainage' THEN amount ELSE 0 END), 0)::int AS total_parrainages
+      FROM wallet_transactions
+    `);
+    
+    const availableColor = disponible >= 0 ? '#10b981' : '#ef4444';
+    const availableBg = disponible >= 0 ? '#f0fdf4' : '#fef2f2';
+    
+    const snapRows = historySnaps.rows.map(s => `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:10px; font-size:12px;">${new Date(s.created_at).toLocaleString('fr-FR')}</td>
+        <td style="padding:10px; font-size:13px; text-align:right;">${Number(s.kkiapay_balance).toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:13px; text-align:right;">${Number(s.bank_balance).toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:13px; text-align:right; font-weight:bold;">${(Number(s.kkiapay_balance) + Number(s.bank_balance)).toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:12px; color:#64748b;">${escapeHtml(s.admin_email || 'admin')}</td>
+        <td style="padding:10px; font-size:12px; color:#64748b;">${escapeHtml(s.note || '')}</td>
+      </tr>
+    `).join('');
+    
+    res.send(page("Trésorerie", `
+      <h1 style="text-align:center;">🏦 Trésorerie & Santé Financière</h1>
+      <p style="text-align:center; color:#64748b; font-size:14px;">Mise à jour : ${snapshot.created_at ? new Date(snapshot.created_at).toLocaleString('fr-FR') : 'Jamais saisi'}</p>
+      
+      <!-- CARTE PRINCIPALE : DISPONIBLE RÉEL -->
+      <div style="background:${availableBg}; padding:30px; border-radius:20px; text-align:center; border:3px solid ${availableColor}; margin:20px auto; max-width:800px;">
+        <div style="font-size:14px; color:#475569; text-transform:uppercase; font-weight:bold; letter-spacing:1px;">💎 Disponible réel</div>
+        <div style="font-size:56px; font-weight:900; color:${availableColor}; margin:10px 0;">
+          ${disponible.toLocaleString('fr-FR')} FCFA
+        </div>
+        <div style="font-size:13px; color:#64748b;">
+          = Trésorerie − Float − Provision impôts
+        </div>
+        ${disponible < 0 ? '<p style="color:#991b1b; font-weight:bold; margin-top:10px;">⚠️ ATTENTION : Disponible négatif. Ne retire rien pour le moment.</p>' : ''}
+      </div>
+      
+      <!-- LES 4 INDICATEURS -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:15px; margin:20px auto; max-width:1000px;">
+        <div style="background:#eff6ff; padding:20px; border-radius:12px; text-align:center;">
+          <div style="font-size:12px; color:#64748b; text-transform:uppercase;">🏦 Trésorerie</div>
+          <div style="font-size:28px; font-weight:900; color:#1e40af;">${tresorerie.toLocaleString('fr-FR')} F</div>
+          <div style="font-size:11px; color:#64748b; margin-top:5px;">Kkiapay: ${Number(snapshot.kkiapay_balance).toLocaleString('fr-FR')} · Banque: ${Number(snapshot.bank_balance).toLocaleString('fr-FR')}</div>
+        </div>
+        
+        <div style="background:#faf5ff; padding:20px; border-radius:12px; text-align:center;">
+          <div style="font-size:12px; color:#64748b; text-transform:uppercase;">🧾 Float (dû aux pros)</div>
+          <div style="font-size:28px; font-weight:900; color:#8b5cf6;">${float.toLocaleString('fr-FR')} F</div>
+          <div style="font-size:11px; color:#64748b; margin-top:5px;">Soldes recharge + parrainage</div>
+        </div>
+        
+        <div style="background:#f0fdf4; padding:20px; border-radius:12px; text-align:center;">
+          <div style="font-size:12px; color:#64748b; text-transform:uppercase;">📈 CA du mois</div>
+          <div style="font-size:28px; font-weight:900; color:#10b981;">${caMois.toLocaleString('fr-FR')} F</div>
+          <div style="font-size:11px; color:#64748b; margin-top:5px;">Inscriptions + Promos + Abos + Agences</div>
+        </div>
+        
+        <div style="background:#fef3c7; padding:20px; border-radius:12px; text-align:center;">
+          <div style="font-size:12px; color:#64748b; text-transform:uppercase;">🏛️ Provision impôts (25%)</div>
+          <div style="font-size:28px; font-weight:900; color:#d97706;">${provision.toLocaleString('fr-FR')} F</div>
+          <div style="font-size:11px; color:#64748b; margin-top:5px;">À provisionner pour la DGI</div>
+        </div>
+      </div>
+      
+      <!-- FORMULAIRE MISE À JOUR TRÉSORERIE -->
+      <div class="card" style="max-width:700px; margin:30px auto; background:#f8fafc;">
+        <h3 style="margin-top:0;">💰 Mettre à jour ma trésorerie réelle</h3>
+        <p style="font-size:13px; color:#64748b;">Saisissez les soldes actuels de vos comptes (Kkiapay + Banque) pour que le calcul soit à jour.</p>
+        
+        <form method="POST" action="/admin/tresorerie/update">
+          <input type="hidden" name="csrfToken" value="${escapeHtml(csrf)}">
+          
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:15px;">
+            <div>
+              <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Solde Kkiapay (FCFA)</label>
+              <input type="number" name="kkiapay_balance" min="0" step="1" value="${Number(snapshot.kkiapay_balance)}" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+            </div>
+            <div>
+              <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Solde Banque (FCFA)</label>
+              <input type="number" name="bank_balance" min="0" step="1" value="${Number(snapshot.bank_balance)}" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+            </div>
+          </div>
+          
+          <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px; margin-top:15px;">Note (optionnel)</label>
+          <input type="text" name="note" maxlength="200" placeholder="Ex: Relevé du lundi matin" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+          
+          <button type="submit" class="button" style="margin-top:15px; width:100%;">💾 Enregistrer le relevé</button>
+        </form>
+      </div>
+      
+      <!-- CONTRÔLE DE COHÉRENCE -->
+      <div class="card" style="max-width:700px; margin:20px auto; background:#eff6ff;">
+        <h3 style="margin-top:0;">🔍 Contrôle de cohérence du journal</h3>
+        <p style="font-size:13px; color:#64748b; margin-bottom:15px;">Vérification : le total des recharges − débits + parrainages doit correspondre au Float.</p>
+        
+        <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; text-align:center;">
+          <div>
+            <div style="font-size:11px; color:#64748b;">Total recharges</div>
+            <div style="font-size:18px; font-weight:bold; color:#10b981;">+${Number(consistencyCheck.rows[0].total_recharges).toLocaleString('fr-FR')} F</div>
+          </div>
+          <div>
+            <div style="font-size:11px; color:#64748b;">Total débits</div>
+            <div style="font-size:18px; font-weight:bold; color:#ef4444;">−${Number(consistencyCheck.rows[0].total_debits).toLocaleString('fr-FR')} F</div>
+          </div>
+          <div>
+            <div style="font-size:11px; color:#64748b;">Total parrainages</div>
+            <div style="font-size:18px; font-weight:bold; color:#8b5cf6;">+${Number(consistencyCheck.rows[0].total_parrainages).toLocaleString('fr-FR')} F</div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- HISTORIQUE SNAPSHOTS -->
+      <div class="card" style="max-width:900px; margin:20px auto; overflow-x:auto;">
+        <h3>📋 Historique des relevés</h3>
+        ${snapRows ? `<table style="width:100%; border-collapse:collapse; font-size:13px; min-width:600px;">
+          <thead><tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
+            <th style="padding:10px; text-align:left;">Date</th>
+            <th style="padding:10px; text-align:right;">Kkiapay</th>
+            <th style="padding:10px; text-align:right;">Banque</th>
+            <th style="padding:10px; text-align:right;">Total</th>
+            <th style="padding:10px; text-align:left;">Par</th>
+            <th style="padding:10px; text-align:left;">Note</th>
+          </tr></thead>
+          <tbody>${snapRows}</tbody>
+        </table>` : '<p style="color:#64748b;">Aucun relevé enregistré pour le moment.</p>'}
+      </div>
+    `, null));
+  } catch (e) {
+    console.error("Erreur trésorerie:", e);
+    res.status(500).send(page("Erreur", `<section class="card"><h2>Erreur</h2><p>${escapeHtml(e.message)}</p></section>`, null));
+  }
+});
+
+// --- MISE À JOUR DU RELEVÉ ---
+router.post("/tresorerie/update", requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  try {
+    const kkiapay = parseInt(req.body.kkiapay_balance, 10) || 0;
+    const bank = parseInt(req.body.bank_balance, 10) || 0;
+    const note = String(req.body.note || '').trim().slice(0, 200);
+    
+    await pool.query(
+      `INSERT INTO treasury_snapshots (kkiapay_balance, bank_balance, note, created_by) VALUES ($1, $2, $3, $4)`,
+      [kkiapay, bank, note, req.adminSession.adminId || null]
+    );
+    
+    await logAdminAction('treasury_updated', 'treasury', null, `[Par: ${req.adminSession.email}] Kkiapay: ${kkiapay} F · Banque: ${bank} F · Note: ${note}`);
+    
+    res.redirect(303, '/admin/tresorerie');
+  } catch (e) {
+    console.error("Erreur update trésorerie:", e);
+    res.redirect(303, '/admin/tresorerie');
+  }
+});
   return router;
 };
