@@ -863,6 +863,95 @@ async function envoyerNotificationExpiration(pro) {
 // ✅ Fonction mise à jour : Nettoyage + Relance SMS automatique
 async function cleanupExpiredDossiers() {
   try {
+    // ==========================================
+// AUTO-RENOUVELLEMENT VIA SOLDE
+// ==========================================
+const autoRenewable = await pool.query(`
+  SELECT id, full_name, phone, contact_email,
+         COALESCE(recharge_balance, 0) AS recharge_balance,
+         COALESCE(referral_balance, 0) AS referral_balance,
+         subscription_expires_at
+  FROM professional_applications
+  WHERE status = 'approved'
+    AND subscription_status = 'active'
+    AND subscription_expires_at IS NOT NULL
+    AND subscription_expires_at <= NOW()
+    AND (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) >= 600
+`);
+
+for (const pro of autoRenewable.rows) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['auto-renew-' + pro.id]);
+    
+    const cur = await client.query(
+      `SELECT recharge_balance, referral_balance FROM professional_applications WHERE id = $1 FOR UPDATE`,
+      [pro.id]
+    );
+    const recharge = Number(cur.rows[0].recharge_balance || 0);
+    const referral = Number(cur.rows[0].referral_balance || 0);
+    const total = recharge + referral;
+    
+    if (total < 600) {
+      await client.query("ROLLBACK");
+      continue;
+    }
+    
+    // Débiter d'abord parrainage, ensuite rechargé
+    const fromReferral = Math.min(referral, 600);
+    const fromRecharge = 600 - fromReferral;
+    
+    const updated = await client.query(
+      `UPDATE professional_applications 
+       SET referral_balance = referral_balance - $1,
+           recharge_balance = recharge_balance - $2,
+           subscription_expires_at = subscription_expires_at + INTERVAL '30 days',
+           subscription_status = 'active'
+       WHERE id = $3
+       RETURNING recharge_balance, referral_balance, subscription_expires_at`,
+      [fromReferral, fromRecharge, pro.id]
+    );
+    
+    const after = updated.rows[0];
+    const remaining = Number(after.recharge_balance) + Number(after.referral_balance);
+    
+    // Log wallet_transaction
+    await client.query(`
+      INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
+      VALUES ($1, 'debit', 600, $2, $3, 'Renouvellement automatique abonnement (30 jours)', 'auto-renewal')
+    `, [pro.id, after.recharge_balance, after.referral_balance]);
+    
+    // Log admin
+    await pool.query(
+      `INSERT INTO admin_logs (action, target_type, target_id, details, admin_email) 
+       VALUES ('auto_renewal', 'pro', $1, $2, 'system')`,
+      [pro.id, `Renouvellement auto. Solde restant: ${remaining} FCFA`]
+    ).catch(() => {});
+    
+    await client.query("COMMIT");
+    
+    // Notification au pro
+    const msg = `Votre abonnement TrouveMoi a été renouvelé automatiquement (600 FCFA). Solde restant : ${remaining} FCFA.`;
+    
+    if (pro.contact_email) {
+      try {
+        await sendEmailInfobip(pro.contact_email, "✅ Abonnement renouvelé automatiquement", `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`);
+      } catch (e) { console.error("Erreur email auto-renew:", e.message); }
+    } else if (pro.phone) {
+      try {
+        await sendSMS(pro.phone, `TrouveMoi: ${msg}`);
+      } catch (e) { console.error("Erreur SMS auto-renew:", e.message); }
+    }
+    
+    console.log(`✅ Auto-renouvellement pro #${pro.id} (${pro.full_name}) - solde restant: ${remaining} FCFA`);
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error(`Erreur auto-renew pro #${pro.id}:`, e.message);
+  } finally {
+    client.release();
+  }
+}
     // 3. On passe en "expired" les abonnements déjà échus
     const expiredResult = await pool.query(`
       UPDATE professional_applications 
