@@ -310,14 +310,10 @@ if (req.query.retrait === "demande") {
     </p>
   </div>
 `}
-          <form action="/mon-espace-pro/demander-retrait" method="POST" style="margin:0; background: white; padding: 12px; border-radius: 8px; border:1px solid #e5e7eb;">
-            <label style="margin-top:0; font-size:12px;">Numéro Mobile Money</label>
-            <input name="phone_number" required maxlength="30" placeholder="01XXXXXXXX" pattern="01[0-9]{8}" style="padding:8px; margin-bottom:8px;">
-            <label style="margin-top:0; font-size:12px;">Montant à retirer (min. 1000 F)</label>
-            <input name="amount" type="number" min="1000" max="${proConnected.pro.referral_balance || 0}" required style="padding:8px; margin-bottom:8px;">
-            <button type="submit" class="success" style="width: 100%; padding:8px; font-size:13px; border-radius:8px;">Demander le retrait</button>
-          </form>
-          ${withdrawals.length > 0 ? `
+          <div style="background:#f0fdf4; padding:15px; border-radius:10px; text-align:center; border:1px solid #10b981;">
+  <p style="margin:0; font-size:13px; color:#065f46;">💡 Votre solde de parrainage est utilisable directement depuis votre portefeuille.</p>
+  <a href="/mon-espace-pro/solde" class="button" style="background:#10b981; margin-top:10px; display:inline-block;">💰 Voir mon solde</a>
+</div>
           <div style="margin-top: 16px; background: white; padding: 12px; border-radius: 8px; border:1px solid #e5e7eb;">
             <p style="font-size: 12px; font-weight: bold; margin-bottom: 8px; color:#374151;">Historique des retraits</p>
             ${withdrawals.map(w => `
