@@ -1300,6 +1300,23 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
 
+  // --- TOGGLE VISIBLE PUBLIQUEMENT + MODE CONTACT ---
+router.post('/admin/billetterie/:id(\\d+)/visible-public', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const visible = String(req.body.visible) === 'true';
+  const contactMode = String(req.body.contact_mode || 'whatsapp') === 'form' ? 'form' : 'whatsapp';
+  const whatsapp = String(req.body.contact_whatsapp || '').trim().slice(0, 50);
+  const email = String(req.body.contact_email || '').trim().slice(0, 255);
+  
+  await pool.query(
+    `UPDATE events SET is_public_visible = $1, contact_mode = $2, contact_whatsapp = $3, contact_email = $4 WHERE id = $5 AND is_private = true`,
+    [visible, contactMode, whatsapp || null, email || null, eventId]
+  );
+  
+  await logAdminAction('event_visibility_changed', 'event', eventId, `[Par: ${req.adminSession.email}] Visible: ${visible} · Mode: ${contactMode}`);
+  res.redirect(303, '/admin/billetterie/' + eventId);
+});
+
   // --- ANNULER UN ÉVÉNEMENT ---
 router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
