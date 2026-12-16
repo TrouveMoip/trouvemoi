@@ -1245,6 +1245,36 @@ ${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_activ
         <button class="button" type="submit">Vérifier et émettre les billets</button></form>
      ${ev.is_private ? `
   <div style="background:#f3e8ff;padding:15px;border-radius:8px;margin:15px 0;border-left:4px solid #8b5cf6;">
+    ${ev.is_private ? `
+  <div style="background:#f0f9ff;padding:15px;border-radius:8px;margin:15px 0;border-left:4px solid #0ea5e9;">
+    <h3 style="margin:0 0 8px;">🌐 Visibilité publique (optionnel)</h3>
+    <p style="font-size:13px;color:#475569;margin-bottom:10px;">Si activé, l'événement apparaît sur /billetterie avec un bouton de contact pour demander une invitation.</p>
+    <form method="POST" action="/admin/billetterie/${ev.id}/visible-public">
+      <input type="hidden" name="csrfToken" value="${e(csrf)}">
+      <label style="display:flex;align-items:center;gap:8px;font-weight:bold;margin-bottom:12px;">
+        <input type="checkbox" name="visible" value="true" ${ev.is_public_visible ? 'checked' : ''}> Rendre visible publiquement
+      </label>
+      
+      <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Mode de contact</label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+        <label style="display:flex;align-items:center;gap:6px;padding:10px;border:2px solid ${ev.contact_mode !== 'form' ? '#10b981' : '#e2e8f0'};border-radius:8px;cursor:pointer;background:white;">
+          <input type="radio" name="contact_mode" value="whatsapp" ${ev.contact_mode !== 'form' ? 'checked' : ''}> 💬 WhatsApp
+        </label>
+        <label style="display:flex;align-items:center;gap:6px;padding:10px;border:2px solid ${ev.contact_mode === 'form' ? '#10b981' : '#e2e8f0'};border-radius:8px;cursor:pointer;background:white;">
+          <input type="radio" name="contact_mode" value="form" ${ev.contact_mode === 'form' ? 'checked' : ''}> 📝 Formulaire
+        </label>
+      </div>
+      
+      <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Numéro WhatsApp de l'organisateur</label>
+      <input type="tel" name="contact_whatsapp" value="${e(ev.contact_whatsapp || '')}" placeholder="Ex: 2290196579102" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+      
+      <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Email de l'organisateur (pour formulaire)</label>
+      <input type="email" name="contact_email" value="${e(ev.contact_email || '')}" placeholder="Ex: org@example.com" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+      
+      <button type="submit" class="button" style="background:#0ea5e9;">💾 Enregistrer</button>
+    </form>
+  </div>
+` : ''}
     <h3 style="margin:0 0 8px;">🔒 Événement privé (sur invitation)</h3>
     <p style="font-size:13px;margin:0 0 8px;">Lien à partager aux invités :</p>
     <input readonly value="${APP_URL}/invitation/${e(ev.invitation_token || '')}" onclick="this.select()" style="width:100%;font-size:13px;">
