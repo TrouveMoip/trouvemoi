@@ -1847,14 +1847,16 @@ async function salesByDay(eventId) {
             tbody.innerHTML = '<tr><td colspan="4" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>';
           } else {
             tbody.innerHTML = d.guests.map(function(g){
-              return '<tr style="border-bottom:1px solid #e2e8f0;' + (g.entered ? 'background:#f0fdf4;' : '') + '">' +
-                '<td style="padding:10px;">' + g.name.replace(/[<>&]/g, '') + '</td>' +
-                '<td style="padding:10px; font-family:monospace; font-size:13px;">' + g.phone + '</td>' +
-                '<td style="padding:10px;">' + g.order_code + '</td>' +
-                '<td style="padding:10px; font-weight:bold; color:' + (g.entered ? '#16a34a' : '#64748b') + ';">' +
-                  (g.entered ? '✅ Entré' : '⏳ Pas encore entré') + '</td>' +
-              '</tr>';
-            }).join('');
+  var revokeBtn = g.entered ? '' : '<button onclick="revoquer(' + g.id + ', \'' + g.name.replace(/'/g, '') + '\')" style="background:#ef4444;color:white;border:none;padding:4px 8px;border-radius:6px;font-size:11px;cursor:pointer;">🚫 Révoquer</button>';
+  return '<tr style="border-bottom:1px solid #e2e8f0;' + (g.entered ? 'background:#f0fdf4;' : '') + '">' +
+    '<td style="padding:10px;">' + g.name.replace(/[<>&]/g, '') + '</td>' +
+    '<td style="padding:10px; font-family:monospace; font-size:13px;">' + g.phone + '</td>' +
+    '<td style="padding:10px;">' + g.order_code + '</td>' +
+    '<td style="padding:10px; font-weight:bold; color:' + (g.entered ? '#16a34a' : '#64748b') + ';">' +
+      (g.entered ? '✅ Entré' : '⏳ Pas encore entré') + '</td>' +
+    '<td style="padding:10px;">' + revokeBtn + '</td>' +
+  '</tr>';
+}).join('');
           }
         }
       }
