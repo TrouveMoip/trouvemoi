@@ -659,29 +659,37 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
 );
 
     if (!ticketCheck.rows.length) {
-      result = 'invalid';
-    } else {
-      const tk = ticketCheck.rows[0];
-      if (tk.status === 'used') {
-        result = 'duplicate'; ticketId = tk.id; extra = { used_at: fmtDate(tk.used_at) };
-      } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
-        result = 'too_early'; ticketId = tk.id; extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
-      } else {
-        const upd = await pool.query(
-          `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' RETURNING id, order_id`,
-          ['agent:' + agent.code, tk.id]
-        );
-        if (upd.rows.length) {
-          result = 'valid'; ticketId = upd.rows[0].id;
-          const info = await pool.query(
-            `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
-            [upd.rows[0].order_id, ticketId]
-          );
-          extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
-        } else { result = 'duplicate'; ticketId = tk.id; }
-      }
-    }
-
+  result = 'invalid';
+} else {
+  const tk = ticketCheck.rows[0];
+  
+  if (tk.is_revoked) {
+    result = 'revoked';
+    ticketId = tk.id;
+    extra = { message: 'Ce billet a été révoqué' + (tk.revoked_reason ? ': ' + tk.revoked_reason : '') };
+  } else if (tk.status === 'used') {
+    result = 'duplicate';
+    ticketId = tk.id;
+    extra = { used_at: fmtDate(tk.used_at) };
+  } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
+    result = 'too_early';
+    ticketId = tk.id;
+    extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
+  } else {
+    const upd = await pool.query(
+      `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
+      ['agent:' + agent.code, tk.id]
+    );
+    if (upd.rows.length) {
+      result = 'valid'; ticketId = upd.rows[0].id;
+      const info = await pool.query(
+        `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
+        [upd.rows[0].order_id, ticketId]
+      );
+      extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
+    } else { result = 'duplicate'; ticketId = tk.id; }
+  }
+}
     // Log complet
     await pool.query(
       `INSERT INTO scan_logs (ticket_id, event_id, agent_id, agent_code, agent_name, device_info, result, ip_address)
@@ -885,41 +893,37 @@ async function notifyAllBuyers(eventId, subject, messageText) {
 );
 
     if (!ticketCheck.rows.length) {
-      result = 'invalid';
-    } else {
-      const tk = ticketCheck.rows[0];
-      if (tk.status === 'used') {
-        result = 'duplicate';
-        ticketId = tk.id;
-        extra = { used_at: fmtDate(tk.used_at) };
-      } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
-        result = 'too_early';
-        ticketId = tk.id;
-        extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
-      } else {
-        // Validation atomique
-        const upd = await pool.query(
-          `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 
-           WHERE id = $2 AND status = 'valid' RETURNING id, order_id`,
-          [adm.email || String(adm.adminId), tk.id]
-        );
-        if (upd.rows.length) {
-          result = 'valid';
-          ticketId = upd.rows[0].id;
-          const info = await pool.query(
-            `SELECT o.buyer_name, o.quantity,
-              (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n
-             FROM ticket_orders o WHERE o.id = $1`,
-            [upd.rows[0].order_id, ticketId]
-          );
-          extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
-        } else {
-          result = 'duplicate';
-          ticketId = tk.id;
-        }
-      }
-    }
-
+  result = 'invalid';
+} else {
+  const tk = ticketCheck.rows[0];
+  
+  if (tk.is_revoked) {
+    result = 'revoked';
+    ticketId = tk.id;
+    extra = { message: 'Ce billet a été révoqué' + (tk.revoked_reason ? ': ' + tk.revoked_reason : '') };
+  } else if (tk.status === 'used') {
+    result = 'duplicate';
+    ticketId = tk.id;
+    extra = { used_at: fmtDate(tk.used_at) };
+  } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
+    result = 'too_early';
+    ticketId = tk.id;
+    extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
+  } else {
+    const upd = await pool.query(
+      `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
+      ['agent:' + agent.code, tk.id]
+    );
+    if (upd.rows.length) {
+      result = 'valid'; ticketId = upd.rows[0].id;
+      const info = await pool.query(
+        `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
+        [upd.rows[0].order_id, ticketId]
+      );
+      extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
+    } else { result = 'duplicate'; ticketId = tk.id; }
+  }
+}
     // 3. Journal complet dans scan_logs
     await pool.query(
       `INSERT INTO scan_logs (ticket_id, event_id, agent_id, agent_code, agent_name, device_info, location, result, ip_address)
