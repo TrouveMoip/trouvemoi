@@ -230,6 +230,7 @@ if (req.query.retrait === "demande") {
 </div>
       <div style="display:flex; gap:10px; margin-bottom:24px; flex-wrap:wrap;">
         <a class="button" href="/publier-emploi">📢 Publier une offre</a>
+        <a class="button" href="/mon-espace-pro/solde" style="background: #10b981; color: white; font-weight: bold;">💰 Mon Solde</a>
         <a class="button" href="/mon-espace-pro/agences" style="background: #dbeafe; color: #1e40af;">📋 Mes agences</a>
         <a class="button" href="/mon-espace-pro/agences/nouvelle" style="background: #8b5cf6;">🏢 Ajouter une agence</a>
         <form action="/mon-espace-pro/logout" method="POST" style="display:inline; margin-left:auto;"><button class="danger" type="submit">Déconnexion</button></form>
