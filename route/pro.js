@@ -1548,51 +1548,238 @@ router.get('/solde/verifier', async (req, res) => {
 });
 
 // --- TRANSFERT PARRAINAGE → RECHARGÉ ---
-router.post('/solde/transferer', async (req, res) => {
+router.get('/solde', async (req, res) => {
   const connected = await getConnectedPro(req);
   if (!connected) return res.redirect(303, '/mon-espace-pro');
   const pro = connected.pro;
   
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['transfer-' + pro.id]);
+  const recharge = Number(pro.recharge_balance || 0);
+  const parrainage = Number(pro.referral_balance || 0);
+  const total = recharge + parrainage;
+  
+  const historyRes = await pool.query(`
+    SELECT type, amount, balance_recharge_after, balance_parrainage_after, description, created_at
+    FROM wallet_transactions 
+    WHERE pro_id = $1 
+    ORDER BY created_at DESC 
+    LIMIT 50
+  `, [pro.id]);
+  
+  const typeLabels = {
+    'recharge': { label: '💳 Recharge', color: '#10b981', sign: '+' },
+    'debit': { label: '💸 Débit', color: '#ef4444', sign: '−' },
+    'credit_parrainage': { label: '🎁 Parrainage', color: '#8b5cf6', sign: '+' },
+    'transfert': { label: '🔄 Transfert', color: '#3b82f6', sign: '' }
+  };
+  
+  const historyRows = historyRes.rows.map(t => {
+    const tl = typeLabels[t.type] || { label: t.type, color: '#64748b', sign: '' };
+    return `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:10px; font-size:12px; color:#64748b;">${new Date(t.created_at).toLocaleString('fr-FR')}</td>
+        <td style="padding:10px;"><span style="background:${tl.color}20; color:${tl.color}; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:bold;">${tl.label}</span></td>
+        <td style="padding:10px; font-weight:bold; color:${tl.color};">${tl.sign}${t.amount.toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:12px; color:#475569;">${escapeHtml(t.description || '')}</td>
+        <td style="padding:10px; font-size:11px; color:#64748b; text-align:right;">R: ${Number(t.balance_recharge_after).toLocaleString('fr-FR')} F<br>P: ${Number(t.balance_parrainage_after).toLocaleString('fr-FR')} F</td>
+      </tr>
+    `;
+  }).join('');
+  
+  const success = req.query.success === '1' ? req.query.amount : null;
+  const error = req.query.error ? decodeURIComponent(req.query.error) : '';
+  
+  const amounts = [1000, 2000, 5000, 10000, 20000, 50000];
+  const amountButtons = amounts.map(a => `
+    <button type="button" onclick="choisirMontant(${a})" style="padding:16px 20px; font-size:16px; font-weight:bold; border:2px solid #10b981; background:white; color:#10b981; border-radius:10px; cursor:pointer;">
+      ${a.toLocaleString('fr-FR')} F
+    </button>
+  `).join('');
+  
+  res.send(page("Mon Solde", `
+    <section class="card" style="max-width:700px; margin:20px auto;">
+      
+      ${success ? `<div style="background:#f0fdf4; border:2px solid #10b981; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#065f46;">✅ Recharge réussie ! +${Number(success).toLocaleString('fr-FR')} FCFA ajoutés à votre solde.</strong></div>` : ''}
+      ${error ? `<div style="background:#fef2f2; border:2px solid #ef4444; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#991b1b;">❌ ${escapeHtml(error)}</strong></div>` : ''}
+      
+      <h1 style="margin-top:0; text-align:center;">💳 Mon Solde</h1>
+      
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:20px;">
+        <div style="background:#eff6ff; padding:15px; border-radius:12px; text-align:center;">
+          <div style="font-size:11px; color:#64748b; text-transform:uppercase;">Rechargé</div>
+          <div style="font-size:24px; font-weight:900; color:#1e40af;">${recharge.toLocaleString('fr-FR')} F</div>
+        </div>
+        <div style="background:#faf5ff; padding:15px; border-radius:12px; text-align:center;">
+          <div style="font-size:11px; color:#64748b; text-transform:uppercase;">Parrainage</div>
+          <div style="font-size:24px; font-weight:900; color:#8b5cf6;">${parrainage.toLocaleString('fr-FR')} F</div>
+        </div>
+        <div style="background:#f0fdf4; padding:15px; border-radius:12px; text-align:center; border:2px solid #10b981;">
+          <div style="font-size:11px; color:#065f46; text-transform:uppercase; font-weight:bold;">Total utilisable</div>
+          <div style="font-size:26px; font-weight:900; color:#10b981;">${total.toLocaleString('fr-FR')} F</div>
+        </div>
+      </div>
+      
+      ${parrainage > 0 ? `
+        <div style="background:#faf5ff; padding:15px; border-radius:10px; margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <strong>🎁 Solde de parrainage : ${parrainage.toLocaleString('fr-FR')} FCFA</strong>
+            <p style="margin:5px 0 0; font-size:12px; color:#64748b;">Basculez-le vers votre solde principal pour l'utiliser.</p>
+          </div>
+          <form method="POST" action="/mon-espace-pro/solde/transferer" style="margin:0;">
+            <button type="submit" class="button" style="background:#8b5cf6; margin:0; padding:10px 20px; font-size:14px;">🔄 Basculer vers rechargé</button>
+          </form>
+        </div>
+      ` : ''}
+      
+      <div style="background:#f8fafc; padding:20px; border-radius:12px; margin-bottom:20px;">
+        <h3 style="margin-top:0;">💳 Recharger mon compte</h3>
+        <p style="font-size:13px; color:#64748b; margin-bottom:15px;">Choisissez un montant, puis votre méthode de paiement (SasPay ou Kkiapay).</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">
+          ${amountButtons}
+        </div>
+      </div>
+      
+      <!-- MODALE DE CHOIX DE MÉTHODE -->
+      <div id="methodModal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.6); z-index:9999; align-items:center; justify-content:center;">
+        <div style="background:white; padding:25px; border-radius:16px; max-width:420px; width:90%; margin:20px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+            <h3 style="margin:0;">Choisir la méthode</h3>
+            <button onclick="fermerModale()" style="background:none; border:none; font-size:24px; cursor:pointer;">✕</button>
+          </div>
+          <p style="font-size:14px; color:#475569; text-align:center; margin-bottom:20px;">Montant : <strong id="montantChoisi" style="font-size:20px; color:#10b981;"></strong></p>
+          
+          <div style="display:flex; flex-direction:column; gap:12px;">
+            <button type="button" onclick="payerSasPay()" style="padding:16px; background:white; border:2px solid #10b981; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+              <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815264/logo_saspay.png" alt="SasPay" style="height:45px;">
+            </button>
+            <button type="button" onclick="payerKkiapay()" style="padding:16px; background:white; border:2px solid #2563eb; border-radius:12px; cursor:pointer; display:flex; align-items:center; justify-content:center;">
+              <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796814649/logo_kkiapay1.png" alt="Kkiapay" style="height:45px;">
+            </button>
+          </div>
+          
+          <div id="saspayForm" style="display:none; margin-top:15px; padding:15px; background:#f8fafc; border-radius:10px;">
+            <label style="display:block; font-weight:bold; margin-bottom:6px; font-size:13px;">Votre numéro Mobile Money *</label>
+            <input type="tel" id="sasPhone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc; margin-bottom:12px;">
+            <label style="display:block; font-weight:bold; margin-bottom:8px; font-size:13px; text-align:center;">Réseau</label>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-bottom:12px;">
+              <label class="sas-net" style="border:2px solid #f59e0b; border-radius:8px; padding:8px; text-align:center; cursor:pointer; background:white;">
+                <input type="radio" name="sas_network" value="mtn_bj" checked style="display:none;">
+                <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815394/logo_MTN.png" alt="MTN" style="height:22px;">
+              </label>
+              <label class="sas-net" style="border:2px solid #e2e8f0; border-radius:8px; padding:8px; text-align:center; cursor:pointer; background:white;">
+                <input type="radio" name="sas_network" value="moov_bj" style="display:none;">
+                <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815456/moov_logo.png" alt="Moov" style="height:22px;">
+              </label>
+              <label class="sas-net" style="border:2px solid #e2e8f0; border-radius:8px; padding:8px; text-align:center; cursor:pointer; background:white;">
+                <input type="radio" name="sas_network" value="celtiis_bj" style="display:none;">
+                <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815332/celtis_logo.jpg" alt="Celtiis" style="height:22px;">
+              </label>
+            </div>
+            <button type="button" onclick="lancerSasPay()" style="width:100%; padding:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">📱 Envoyer la demande</button>
+          </div>
+        </div>
+      </div>
+      
+      <div style="margin-top:30px;">
+        <h3>📋 Historique des mouvements</h3>
+        ${historyRows ? `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:13px;">
+          <thead><tr style="background:#f8fafc;"><th style="padding:10px; text-align:left;">Date</th><th style="padding:10px; text-align:left;">Type</th><th style="padding:10px; text-align:left;">Montant</th><th style="padding:10px; text-align:left;">Description</th><th style="padding:10px; text-align:right;">Solde après</th></tr></thead>
+          <tbody>${historyRows}</tbody>
+        </table></div>` : '<p style="color:#64748b;">Aucun mouvement pour le moment.</p>'}
+      </div>
+      
+      <p style="text-align:center; margin-top:20px;"><a href="/mon-espace-pro" style="color:#64748b;">← Retour à mon espace</a></p>
+    </section>
     
-    const cur = await client.query(
-      `SELECT referral_balance FROM professional_applications WHERE id = $1 FOR UPDATE`,
-      [pro.id]
-    );
-    const parrainage = Number(cur.rows[0].referral_balance || 0);
-    
-    if (parrainage <= 0) {
-      await client.query('ROLLBACK');
-      return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Aucun solde de parrainage à transférer'));
-    }
-    
-    const updated = await client.query(
-      `UPDATE professional_applications 
-       SET recharge_balance = COALESCE(recharge_balance, 0) + $1,
-           referral_balance = 0
-       WHERE id = $2 
-       RETURNING recharge_balance, referral_balance`,
-      [parrainage, pro.id]
-    );
-    
-    await client.query(
-      `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
-       VALUES ($1, 'transfert', $2, $3, $4, $5, 'transfert-parrainage')`,
-      [pro.id, parrainage, updated.rows[0].recharge_balance, updated.rows[0].referral_balance, `Transfert de ${parrainage} F de parrainage vers recharge`]
-    );
-    
-    await client.query('COMMIT');
-    return res.redirect(303, '/mon-espace-pro/solde');
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => {});
-    console.error('Transfer error:', e);
-    return res.redirect(303, '/mon-espace-pro/solde?error=' + encodeURIComponent('Erreur technique'));
-  } finally {
-    client.release();
-  }
+    <script src="https://cdn.kkiapay.me/k.js"></script>
+    <script>
+      var currentAmount = 0;
+      
+      function choisirMontant(amount) {
+        currentAmount = amount;
+        document.getElementById('montantChoisi').textContent = amount.toLocaleString('fr-FR') + ' FCFA';
+        document.getElementById('methodModal').style.display = 'flex';
+        document.getElementById('saspayForm').style.display = 'none';
+      }
+      
+      function fermerModale() {
+        document.getElementById('methodModal').style.display = 'none';
+      }
+      
+      function payerSasPay() {
+        document.getElementById('saspayForm').style.display = 'block';
+      }
+      
+      function payerKkiapay() {
+        fermerModale();
+        openKkiapayWidget({
+          amount: currentAmount,
+          api_key: "${process.env.KKIAPAY_PUBLIC_KEY || ''}",
+          sandbox: ${process.env.KKIAPAY_SANDBOX === 'true'},
+          data: "RECHARGE",
+          name: "${escapeHtml(pro.full_name || '')}",
+          email: "${escapeHtml(pro.contact_email || '')}",
+          phone: "${escapeHtml(pro.phone || '')}"
+        });
+      }
+      
+      document.querySelectorAll('.sas-net').forEach(function(el) {
+        el.addEventListener('click', function() {
+          document.querySelectorAll('.sas-net').forEach(function(e) { e.style.borderColor = '#e2e8f0'; });
+          this.style.borderColor = '#10b981';
+          this.querySelector('input').checked = true;
+        });
+      });
+      
+      async function lancerSasPay() {
+        var phone = document.getElementById('sasPhone').value.trim();
+        var network = document.querySelector('input[name="sas_network"]:checked').value;
+        
+        if (!phone || !/^01[0-9]{8}$/.test(phone)) {
+          Swal.fire('Erreur', 'Numéro invalide (ex: 0196579102)', 'error');
+          return;
+        }
+        
+        try {
+          const res = await fetch('/api/paiement/saspay/initier', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              montant: currentAmount,
+              telephone: "+229" + phone,
+              nom: "Recharge",
+              email: "",
+              network: network,
+              description: "RECHARGE|${pro.id}"
+            })
+          });
+          const data = await res.json();
+          
+          if (data.ok) {
+            fermerModale();
+            Swal.fire({
+              icon: 'info',
+              title: 'Demande envoyée !',
+              text: 'Une demande de paiement a été envoyée sur votre téléphone. Confirmez sur votre Mobile Money pour créditer votre solde.',
+              confirmButtonText: 'OK',
+              confirmButtonColor: '#10b981'
+            }).then(() => {
+              setTimeout(() => location.reload(), 3000);
+            });
+          } else {
+            Swal.fire('Erreur', data.error || 'Échec', 'error');
+          }
+        } catch (e) {
+          Swal.fire('Erreur réseau', 'Veuillez réessayer', 'error');
+        }
+      }
+      
+      addSuccessListener(function(response) {
+        if (response && response.transactionId) {
+          location.href = '/mon-espace-pro/solde/verifier?transaction_id=' + encodeURIComponent(response.transactionId);
+        }
+      });
+    </script>
+  `, pro));
 });
   return router;
 };
