@@ -294,22 +294,6 @@ if (req.query.retrait === "demande") {
             <div style="font-size: 28px; font-weight: 800; color: #059669;">${proConnected.pro.referral_balance || 0} FCFA</div>
           </div>
 
-         ${(proConnected.pro.referral_balance || 0) >= 1000 ? `
-  <div style="background:#f0fdf4; border:1px solid #10b981; padding:10px; border-radius:8px; margin-bottom:10px; text-align:center;">
-    <p style="margin:0; font-size:12px; color:#065f46;">
-      💰 Votre solde : <strong>${proConnected.pro.referral_balance} FCFA</strong><br>
-      ✅ Vous pouvez retirer (minimum 1 000 FCFA)
-    </p>
-  </div>
-` : `
-  <div style="background:#fffbeb; border:1px solid #f59e0b; padding:10px; border-radius:8px; margin-bottom:10px; text-align:center;">
-    <p style="margin:0; font-size:12px; color:#92400e;">
-      💰 Votre solde : <strong>${proConnected.pro.referral_balance || 0} FCFA</strong><br>
-      ⚠️ Minimum de retrait : <strong>1 000 FCFA</strong><br>
-      Il vous manque <strong>${1000 - (proConnected.pro.referral_balance || 0)} FCFA</strong> pour pouvoir retirer.
-    </p>
-  </div>
-`}
           <div style="background:#f0fdf4; padding:15px; border-radius:10px; text-align:center; border:1px solid #10b981;">
   <p style="margin:0; font-size:13px; color:#065f46;">💡 Votre solde de parrainage est utilisable directement depuis votre portefeuille.</p>
   <a href="/mon-espace-pro/solde" class="button" style="background:#10b981; margin-top:10px; display:inline-block;">💰 Voir mon solde</a>
