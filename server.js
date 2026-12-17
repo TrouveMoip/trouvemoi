@@ -2528,7 +2528,255 @@ async function startServer() {
       await pool.query(`INSERT INTO professions (name, category) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING`, [m.name, m.cat]);
     }
 
-    // --- CRÉATION DES COLONNES MANQUANTES POUR LES PROS ---
+    // PHASE A — TABLES INDÉPENDANTES (créées en premier)
+    
+    // admin_users (référencée par plusieurs FK plus bas)
+    await pool.query(`CREATE TABLE IF NOT EXISTS admin_users (
+      id SERIAL PRIMARY KEY,
+      email VARCHAR(255) UNIQUE NOT NULL,
+      password_hash TEXT NOT NULL,
+      role VARCHAR(50) DEFAULT 'moderator',
+      is_active BOOLEAN DEFAULT true,
+      created_at TIMESTAMP DEFAULT NOW(),
+      last_login TIMESTAMP
+    )`);
+
+    // events (référencée par ticket_categories, ticket_orders, tickets, scan_logs, event_agents)
+    await pool.query(`CREATE TABLE IF NOT EXISTS events (id SERIAL PRIMARY KEY, image_url TEXT, name VARCHAR(150) NOT NULL, description TEXT, venue VARCHAR(150) NOT NULL, event_date TIMESTAMPTZ NOT NULL, ticket_price INTEGER NOT NULL, capacity INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'draft', organizer_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
+
+    // subscription_payments (FK → professional_applications)
+    await pool.query(`CREATE TABLE IF NOT EXISTS subscription_payments (
+      id SERIAL PRIMARY KEY, 
+      pro_id INTEGER REFERENCES professional_applications(id), 
+      transaction_id VARCHAR(255) UNIQUE NOT NULL, 
+      amount INTEGER, 
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+
+    // promotions
+    await pool.query(`CREATE TABLE IF NOT EXISTS promotions (
+      id SERIAL PRIMARY KEY, 
+      pro_id INTEGER REFERENCES professional_applications(id) ON DELETE CASCADE, 
+      title VARCHAR(255) NOT NULL, 
+      description TEXT,
+      old_price INTEGER NOT NULL, 
+      promo_price INTEGER NOT NULL, 
+      duration_days INTEGER NOT NULL,
+      photo_1 TEXT, photo_2 TEXT, photo_3 TEXT,
+      status VARCHAR(50) DEFAULT 'pending_payment', 
+      start_date TIMESTAMP, 
+      end_date TIMESTAMP, 
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+
+    // global_donations
+    await pool.query(`CREATE TABLE IF NOT EXISTS global_donations (
+      id SERIAL PRIMARY KEY, 
+      amount INTEGER, 
+      donor_name VARCHAR(255), 
+      transaction_id VARCHAR(255) UNIQUE, 
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+
+    // otp_codes
+    await pool.query(`CREATE TABLE IF NOT EXISTS otp_codes (
+      phone VARCHAR(50) PRIMARY KEY,
+      code VARCHAR(10),
+      expires_at TIMESTAMP
+    )`);
+    await pool.query(`ALTER TABLE otp_codes ADD COLUMN IF NOT EXISTS used_at TIMESTAMP`);
+    const otpColumnCheck = await pool.query(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'otp_codes'
+          AND column_name = 'used_at'
+      ) AS column_exists
+    `);
+    if (!otpColumnCheck.rows[0].column_exists) {
+      throw new Error("La colonne used_at n'a pas été créée.");
+    }
+    console.log("✅ Colonne otp_codes.used_at vérifiée");
+
+    // professional_sessions
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS professional_sessions (
+        id BIGSERIAL PRIMARY KEY,
+        token_hash CHAR(64) UNIQUE NOT NULL,
+        pro_id INTEGER NOT NULL
+          REFERENCES professional_applications(id)
+          ON DELETE CASCADE, 
+        expires_at TIMESTAMPTZ NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        revoked_at TIMESTAMPTZ
+      )
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_professional_sessions_pro_id
+      ON professional_sessions(pro_id)
+    `);
+
+    // rate_limits_v2
+    await pool.query(`CREATE TABLE IF NOT EXISTS rate_limits_v2 (
+      limit_key VARCHAR(255) PRIMARY KEY,
+      count INTEGER DEFAULT 1,
+      window_start TIMESTAMP DEFAULT NOW()
+    )`);
+
+    // withdrawal_requests
+    await pool.query(`CREATE TABLE IF NOT EXISTS withdrawal_requests (
+      id SERIAL PRIMARY KEY, pro_id INTEGER, amount INTEGER, phone_number VARCHAR(50), status VARCHAR(50) DEFAULT 'pending', created_at TIMESTAMP DEFAULT NOW()
+    )`);
+
+    // contact_events
+    await pool.query(`CREATE TABLE IF NOT EXISTS contact_events (
+      id SERIAL PRIMARY KEY, pro_id INTEGER, visitor_id VARCHAR(100), type VARCHAR(50), created_at TIMESTAMP DEFAULT NOW()
+    )`);
+
+    // client_codes
+    await pool.query(`CREATE TABLE IF NOT EXISTS client_codes (
+      visitor_id VARCHAR(100) PRIMARY KEY, code VARCHAR(50), full_name VARCHAR(255), phone VARCHAR(50), password_hash TEXT, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+
+    // wallet_transactions
+    await pool.query(`CREATE TABLE IF NOT EXISTS wallet_transactions (
+      id SERIAL PRIMARY KEY,
+      pro_id INTEGER NOT NULL REFERENCES professional_applications(id) ON DELETE CASCADE,
+      type VARCHAR(30) NOT NULL,
+      amount INTEGER NOT NULL,
+      balance_recharge_after INTEGER NOT NULL DEFAULT 0,
+      balance_parrainage_after INTEGER NOT NULL DEFAULT 0,
+      description TEXT,
+      reference VARCHAR(255),
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_wallet_transactions_pro ON wallet_transactions(pro_id, created_at DESC)`);
+    console.log("✅ Tables Wallet prépayé prêtes");
+
+    // treasury_snapshots (FK → admin_users)
+    await pool.query(`CREATE TABLE IF NOT EXISTS treasury_snapshots (
+      id SERIAL PRIMARY KEY,
+      kkiapay_balance INTEGER NOT NULL DEFAULT 0,
+      bank_balance INTEGER NOT NULL DEFAULT 0,
+      note TEXT,
+      created_by INTEGER REFERENCES admin_users(id),
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_treasury_snapshots_created ON treasury_snapshots(created_at DESC)`);
+    console.log("✅ Table treasury_snapshots prête");
+
+    // used_transactions
+    await pool.query(`CREATE TABLE IF NOT EXISTS used_transactions (transaction_id VARCHAR(255) PRIMARY KEY, purpose VARCHAR(30) NOT NULL, ref_id INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`);
+
+    // ─────────────────────────────────────────────────────────────
+    // PHASE B — TABLES BILLETTERIE (dans l'ordre des dépendances)
+    // ─────────────────────────────────────────────────────────────
+
+    // ticket_categories (FK → events)
+    await pool.query(`CREATE TABLE IF NOT EXISTS ticket_categories (
+      id SERIAL PRIMARY KEY,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      name VARCHAR(100) NOT NULL,
+      price INTEGER NOT NULL CHECK (price >= 0),
+      quantity_total INTEGER NOT NULL CHECK (quantity_total >= 0),
+      quantity_sold INTEGER NOT NULL DEFAULT 0 CHECK (quantity_sold >= 0),
+      color VARCHAR(20) DEFAULT '#2563eb',
+      description TEXT,
+      display_order INTEGER DEFAULT 0,
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_categories_event ON ticket_categories(event_id)`);
+
+    // ticket_orders (FK → events, ticket_categories)
+    await pool.query(`CREATE TABLE IF NOT EXISTS ticket_orders (id SERIAL PRIMARY KEY, order_code VARCHAR(20) UNIQUE NOT NULL, event_id INTEGER NOT NULL REFERENCES events(id), buyer_name VARCHAR(100) NOT NULL, buyer_email VARCHAR(120) NOT NULL, buyer_phone VARCHAR(20) NOT NULL, quantity INTEGER NOT NULL, amount INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'pending', transaction_id VARCHAR(255), access_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW(), paid_at TIMESTAMPTZ)`);
+
+    // tickets (FK → ticket_orders, events)
+    await pool.query(`CREATE TABLE IF NOT EXISTS tickets (id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES ticket_orders(id), event_id INTEGER NOT NULL REFERENCES events(id), ticket_code VARCHAR(64) UNIQUE NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'valid', used_at TIMESTAMPTZ, used_by VARCHAR(150))`);
+
+    // scan_logs (FK → tickets, events)
+    await pool.query(`CREATE TABLE IF NOT EXISTS scan_logs (
+      id SERIAL PRIMARY KEY,
+      ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      scanned_at TIMESTAMP DEFAULT NOW(),
+      agent_id INTEGER,
+      agent_code VARCHAR(20),
+      agent_name VARCHAR(150),
+      device_info TEXT,
+      location VARCHAR(255),
+      result VARCHAR(20) NOT NULL,
+      ip_address VARCHAR(64)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_event ON scan_logs(event_id, scanned_at DESC)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_ticket ON scan_logs(ticket_id)`);
+
+    // ticket_scans, scanner_agents (pas de FK vers tickets)
+    await pool.query(`CREATE TABLE IF NOT EXISTS ticket_scans (id SERIAL PRIMARY KEY, event_id INTEGER NOT NULL, ticket_id INTEGER, code VARCHAR(64), result VARCHAR(20) NOT NULL, admin_email VARCHAR(150), scanned_at TIMESTAMPTZ DEFAULT NOW())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS scanner_agents (event_id INTEGER NOT NULL, admin_id VARCHAR(100) NOT NULL, admin_email VARCHAR(150), first_seen TIMESTAMPTZ DEFAULT NOW(), last_seen TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (event_id, admin_id))`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_orders_event ON ticket_orders(event_id, status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id, status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_scans_event ON ticket_scans(event_id, result)`);
+
+    // event_agents (FK → events, admin_users)
+    await pool.query(`CREATE TABLE IF NOT EXISTS event_agents (
+      id SERIAL PRIMARY KEY,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      name VARCHAR(150),
+      code VARCHAR(20) UNIQUE NOT NULL,
+      is_active BOOLEAN DEFAULT true,
+      created_by INTEGER REFERENCES admin_users(id),
+      created_at TIMESTAMP DEFAULT NOW(),
+      last_activity_at TIMESTAMP,
+      session_token_hash VARCHAR(64),
+      session_expires_at TIMESTAMP
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_event ON event_agents(event_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_code ON event_agents(code)`);
+
+    // ─────────────────────────────────────────────────────────────
+    // PHASE C — ALTERS SUR TABLES NOUVELLEMENT CRÉÉES
+    // ─────────────────────────────────────────────────────────────
+
+    // ALTER events (toutes les colonnes)
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_public_visible BOOLEAN DEFAULT false`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS cancelled_reason TEXT`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS postponed_to TIMESTAMP`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS postpone_message TEXT`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS notification_sent_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_quota INTEGER DEFAULT 0`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_token VARCHAR(64)`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_invitation_token ON events(invitation_token) WHERE invitation_token IS NOT NULL`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_mode VARCHAR(20) DEFAULT 'whatsapp'`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_whatsapp VARCHAR(50)`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255)`);
+    console.log("✅ Colonnes événements privés publics prêtes");
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS ticket_template_url TEXT`);
+    console.log("✅ Colonne ticket_template_url prête");
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
+
+    // ALTER tickets
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS is_revoked BOOLEAN DEFAULT false`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_reason TEXT`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS valid_from TIMESTAMP`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS used_by VARCHAR(150)`);
+
+    // ALTER ticket_orders
+    await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
+    await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS order_type VARCHAR(20) DEFAULT 'purchase'`);
+
+    console.log("✅ Tables billetterie professionnelle prêtes");
+
+    // ─────────────────────────────────────────────────────────────
+    // PHASE D — ALTERS SUR TABLES DE BASE (qui existent déjà)
+    // ─────────────────────────────────────────────────────────────
+
+    // professional_applications — colonnes pro
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS company_name VARCHAR(255)`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS phone_public BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS neighborhood VARCHAR(255)`);
@@ -2549,227 +2797,48 @@ async function startServer() {
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS unavailable_until DATE`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_activite_url TEXT`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_4 TEXT`);
-   await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_4_desc TEXT`);
-   await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5 TEXT`);
-   await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5_desc TEXT`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_4_desc TEXT`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5 TEXT`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5_desc TEXT`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS kyc_verified BOOLEAN DEFAULT false`);
-    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS pro_reply TEXT`);
-    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS pro_reply_date TIMESTAMP`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMP`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(50) DEFAULT 'active'`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS last_payment_at TIMESTAMP`);
-    
-    // ✅ Nouvelles colonnes pour les agences (dont billing_starts_at pour multi-agences)
+    // Wallet / assignation
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS recharge_balance INTEGER DEFAULT 0`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_to INTEGER REFERENCES admin_users(id)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS processed_by INTEGER REFERENCES admin_users(id)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMPTZ`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ`);
+
+    // reviews
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS pro_reply TEXT`);
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS pro_reply_date TIMESTAMP`);
+
+    // agencies
     await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS horaires_json TEXT`);
     await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS unavailable_until DATE`);
     await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS billing_starts_at TIMESTAMP`);
 
-    // ✅ CRÉATION DE LA TABLE POUR LES PAIEMENTS D'ABONNEMENT
-    await pool.query(`CREATE TABLE IF NOT EXISTS subscription_payments (
-        id SERIAL PRIMARY KEY, 
-        pro_id INTEGER REFERENCES professional_applications(id), 
-        transaction_id VARCHAR(255) UNIQUE NOT NULL, 
-        amount INTEGER, 
-        created_at TIMESTAMP DEFAULT NOW()
-    )`);
+    // admin_sessions
+    await pool.query(`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMP`);
 
-    // --- CRÉATION DE LA TABLE POUR LES PROMOTIONS ---
-await pool.query(`CREATE TABLE IF NOT EXISTS promotions (
-    id SERIAL PRIMARY KEY, 
-    pro_id INTEGER REFERENCES professional_applications(id) ON DELETE CASCADE, 
-    title VARCHAR(255) NOT NULL, 
-    description TEXT,
-    old_price INTEGER NOT NULL, 
-    promo_price INTEGER NOT NULL, 
-    duration_days INTEGER NOT NULL,
-    photo_1 TEXT, photo_2 TEXT, photo_3 TEXT,
-    status VARCHAR(50) DEFAULT 'pending_payment', 
-    start_date TIMESTAMP, 
-    end_date TIMESTAMP, 
-    created_at TIMESTAMP DEFAULT NOW()
-)`);
-    // --- CRÉATION DE LA TABLE POUR LES DONS ---
-    await pool.query(`CREATE TABLE IF NOT EXISTS global_donations (
-        id SERIAL PRIMARY KEY, 
-        amount INTEGER, 
-        donor_name VARCHAR(255), 
-        transaction_id VARCHAR(255) UNIQUE, 
-        created_at TIMESTAMP DEFAULT NOW()
-    )`);
-    
-    // --- CRÉATION DE LA TABLE POUR LES CODES SMS (OTP) ---
-await pool.query(`CREATE TABLE IF NOT EXISTS otp_codes (
-    phone VARCHAR(50) PRIMARY KEY,
-    code VARCHAR(10),
-    expires_at TIMESTAMP
-)`);
-
-// Ajoute la colonne si elle n'existe pas déjà
-await pool.query(
-  `ALTER TABLE otp_codes
-   ADD COLUMN IF NOT EXISTS used_at TIMESTAMP`
-);
-
-// Vérifie que la colonne est bien présente
-const otpColumnCheck = await pool.query(`
-  SELECT EXISTS (
-    SELECT 1
-    FROM information_schema.columns
-    WHERE table_schema = 'public'
-      AND table_name = 'otp_codes'
-      AND column_name = 'used_at'
-  ) AS column_exists
-`);
-
-if (!otpColumnCheck.rows[0].column_exists) {
-  throw new Error("La colonne used_at n'a pas été créée.");
-}
-
-console.log("✅ Colonne otp_codes.used_at vérifiée");
-    // Sessions professionnelles temporaires
-await pool.query(`
-  CREATE TABLE IF NOT EXISTS professional_sessions (
-    id BIGSERIAL PRIMARY KEY,
-    token_hash CHAR(64) UNIQUE NOT NULL,
-    pro_id INTEGER NOT NULL
-      REFERENCES professional_applications(id)
-      ON DELETE CASCADE, 
-    expires_at TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    revoked_at TIMESTAMPTZ
-  )
-`);
-
-await pool.query(`
-  CREATE INDEX IF NOT EXISTS idx_professional_sessions_pro_id
-  ON professional_sessions(pro_id)
-`);
-    try {
-  await pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS uniq_professional_payment_ref
-    ON professional_applications(payment_ref)
-    WHERE payment_ref IS NOT NULL AND payment_ref <> ''
-  `);
-} catch (e) {
-  console.error("⚠️ Index unique payment_ref non créé (doublons existants ?) :", e.message);
-}
-    
-    // ✅ CRÉATION DE LA TABLE POUR LES LIMITES DE REQUÊTES (RATE LIMIT)
-    await pool.query(`CREATE TABLE IF NOT EXISTS rate_limits_v2 (
-        limit_key VARCHAR(255) PRIMARY KEY,
-        count INTEGER DEFAULT 1,
-        window_start TIMESTAMP DEFAULT NOW()
-    )`);
-
-    // --- CRÉATION DES TABLES MANQUANTES ---
-    await pool.query(`CREATE TABLE IF NOT EXISTS withdrawal_requests (
-        id SERIAL PRIMARY KEY, pro_id INTEGER, amount INTEGER, phone_number VARCHAR(50), status VARCHAR(50) DEFAULT 'pending', created_at TIMESTAMP DEFAULT NOW()
-    )`);
-    await pool.query(`CREATE TABLE IF NOT EXISTS contact_events (
-        id SERIAL PRIMARY KEY, pro_id INTEGER, visitor_id VARCHAR(100), type VARCHAR(50), created_at TIMESTAMP DEFAULT NOW()
-    )`);
-    await pool.query(`CREATE TABLE IF NOT EXISTS client_codes (
-        visitor_id VARCHAR(100) PRIMARY KEY, code VARCHAR(50), full_name VARCHAR(255), phone VARCHAR(50), password_hash TEXT, created_at TIMESTAMP DEFAULT NOW()
-    )`);
-    
-    await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
-    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
-    // --- BLOC 8 : WALLET PRÉPAYÉ ---
-await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS recharge_balance INTEGER DEFAULT 0`);
-
-await pool.query(`CREATE TABLE IF NOT EXISTS wallet_transactions (
-  id SERIAL PRIMARY KEY,
-  pro_id INTEGER NOT NULL REFERENCES professional_applications(id) ON DELETE CASCADE,
-  type VARCHAR(30) NOT NULL,
-  amount INTEGER NOT NULL,
-  balance_recharge_after INTEGER NOT NULL DEFAULT 0,
-  balance_parrainage_after INTEGER NOT NULL DEFAULT 0,
-  description TEXT,
-  reference VARCHAR(255),
-  created_at TIMESTAMP DEFAULT NOW()
-)`);
-    // --- BLOC 8C : TRÉSORERIE ADMIN ---
-await pool.query(`CREATE TABLE IF NOT EXISTS treasury_snapshots (
-  id SERIAL PRIMARY KEY,
-  kkiapay_balance INTEGER NOT NULL DEFAULT 0,
-  bank_balance INTEGER NOT NULL DEFAULT 0,
-  note TEXT,
-  created_by INTEGER REFERENCES admin_users(id),
-  created_at TIMESTAMP DEFAULT NOW()
-)`);
-    // --- BLOC 9 : TEMPLATE TICKET ---
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS ticket_template_url TEXT`);
-console.log("✅ Colonne ticket_template_url prête");
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_treasury_snapshots_created ON treasury_snapshots(created_at DESC)`);
-
-console.log("✅ Table treasury_snapshots prête");
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_wallet_transactions_pro ON wallet_transactions(pro_id, created_at DESC)`);
-
-console.log("✅ Tables Wallet prépayé prêtes");
-    // ---ÉVÉNEMENTS PRIVÉS + INVITATIONS ---
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
-    // ---: ANNULATIONS / REPORTS ---
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS cancelled_reason TEXT`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS postponed_to TIMESTAMP`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS postpone_message TEXT`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS notification_sent_at TIMESTAMP`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_quota INTEGER DEFAULT 0`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_token VARCHAR(64)`);
-await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_invitation_token ON events(invitation_token) WHERE invitation_token IS NOT NULL`);
-await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS order_type VARCHAR(20) DEFAULT 'purchase'`);
-    // ---: AGENTS DE SCAN SÉCURISÉS ---
-await pool.query(`CREATE TABLE IF NOT EXISTS event_agents (
-  id SERIAL PRIMARY KEY,
-  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  name VARCHAR(150),
-  code VARCHAR(20) UNIQUE NOT NULL,
-  is_active BOOLEAN DEFAULT true,
-  created_by INTEGER REFERENCES admin_users(id),
-  created_at TIMESTAMP DEFAULT NOW(),
-  last_activity_at TIMESTAMP,
-  session_token_hash VARCHAR(64),
-  session_expires_at TIMESTAMP
-)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_event ON event_agents(event_id)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_code ON event_agents(code)`);
-
-// Session admin : ajout du suivi d'activité pour expiration 5 min
-await pool.query(`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMP`);
-    // --- MISE À JOUR DE LA TABLE CONTACT ---
+    // contact_messages
     await pool.query(`ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS pro_id INTEGER`);
     await pool.query(`ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS report_id INTEGER`);
     await pool.query(`ALTER TABLE contact_messages ALTER COLUMN subject DROP NOT NULL`);
     await pool.query(`ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS pro_is_read BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS is_archived BOOLEAN DEFAULT false`);
-    
-    // ✅ CRÉATION DES INDEX POUR ACCÉLÉRER LA BASE DE DONNÉES
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_status ON professional_applications(status)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_city ON professional_applications(city)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_profession ON professional_applications(profession)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_sub_status ON professional_applications(subscription_status)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_pro_id ON reviews(pro_id)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_favorites_visitor ON client_favorites(visitor_id)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_messages_pro_id ON contact_messages(pro_id)`);
-    await pool.query(`CREATE INDEX IF NOT EXISTS idx_agencies_parent ON agencies(parent_pro_id, status)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_jobs_status ON job_offers(status, created_at DESC)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_jobs_pro ON job_offers(pro_id)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_pro_status ON reviews(pro_id, status)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_created ON professional_applications(created_at DESC)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_favorites_pro ON client_favorites(pro_id, visitor_id)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC)`);
-    
-    // ✅ GESTION DES ADMINISTRATEURS (SUPER ADMIN & MODÉRATEURS)
-    await pool.query(`CREATE TABLE IF NOT EXISTS admin_users (
-      id SERIAL PRIMARY KEY,
-      email VARCHAR(255) UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      role VARCHAR(50) DEFAULT 'moderator',
-      is_active BOOLEAN DEFAULT true,
-      created_at TIMESTAMP DEFAULT NOW(),
-      last_login TIMESTAMP
-    )`);
 
+    // job_offers
+    await pool.query(`ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS required_documents TEXT`);
+
+    // admin_logs
+    await pool.query(`ALTER TABLE admin_logs ADD COLUMN IF NOT EXISTS admin_email VARCHAR(255)`);
+
+    // ─────────────────────────────────────────────────────────────
+    // PHASE E — SEED ADMIN
+    // ─────────────────────────────────────────────────────────────
     const adminCheck = await pool.query(`SELECT COUNT(*) FROM admin_users WHERE role = 'super_admin'`);
     if (Number(adminCheck.rows[0].count) === 0) {
       if (process.env.ADMIN_PASSWORD) {
@@ -2781,81 +2850,45 @@ await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_log
       }
     }
 
-    // 3. Ajout des colonnes pour le verrouillage des dossiers (Candidatures)
-    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_to INTEGER REFERENCES admin_users(id)`);
-    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS processed_by INTEGER REFERENCES admin_users(id)`);
-    await pool.query(`CREATE TABLE IF NOT EXISTS used_transactions (transaction_id VARCHAR(255) PRIMARY KEY, purpose VARCHAR(30) NOT NULL, ref_id INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`);
- await pool.query(`CREATE TABLE IF NOT EXISTS events (id SERIAL PRIMARY KEY, image_url TEXT, name VARCHAR(150) NOT NULL, description TEXT, venue VARCHAR(150) NOT NULL, event_date TIMESTAMPTZ NOT NULL, ticket_price INTEGER NOT NULL, capacity INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'draft', organizer_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
-// ==========================================
-// BLOC 1 : BILLETTERIE PROFESSIONNELLE
-// ==========================================
+    // ─────────────────────────────────────────────────────────────
+    // PHASE F — MIGRATIONS (index unique + populate used_transactions)
+    // ─────────────────────────────────────────────────────────────
+    try {
+      await pool.query(`
+        CREATE UNIQUE INDEX IF NOT EXISTS uniq_professional_payment_ref
+        ON professional_applications(payment_ref)
+        WHERE payment_ref IS NOT NULL AND payment_ref <> ''
+      `);
+    } catch (e) {
+      console.error("⚠️ Index unique payment_ref non créé (doublons existants ?) :", e.message);
+    }
 
-// Catégories de tickets (VIP, Standard, etc.)
-await pool.query(`CREATE TABLE IF NOT EXISTS ticket_categories (
-  id SERIAL PRIMARY KEY,
-  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  name VARCHAR(100) NOT NULL,
-  price INTEGER NOT NULL CHECK (price >= 0),
-  quantity_total INTEGER NOT NULL CHECK (quantity_total >= 0),
-  quantity_sold INTEGER NOT NULL DEFAULT 0 CHECK (quantity_sold >= 0),
-  color VARCHAR(20) DEFAULT '#2563eb',
-  description TEXT,
-  display_order INTEGER DEFAULT 0,
-  created_at TIMESTAMP DEFAULT NOW()
-)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_categories_event ON ticket_categories(event_id)`);
-    // --- BLOC 10 : ÉVÉNEMENTS PRIVÉS PUBLICS + RÉVOCATION ---
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_public_visible BOOLEAN DEFAULT false`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_mode VARCHAR(20) DEFAULT 'whatsapp'`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_whatsapp VARCHAR(50)`);
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS contact_email VARCHAR(255)`);
-await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS is_revoked BOOLEAN DEFAULT false`);
-await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP`);
-await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_reason TEXT`);
-
-console.log("✅ Colonnes événements privés publics prêtes");
-
-// Colonnes sur ticket_orders et tickets
-await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
-await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
-await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS valid_from TIMESTAMP`);
-
-// Traçabilité complète des scans (remplace/complète ticket_scans)
-await pool.query(`CREATE TABLE IF NOT EXISTS scan_logs (
-  id SERIAL PRIMARY KEY,
-  ticket_id INTEGER REFERENCES tickets(id) ON DELETE SET NULL,
-  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  scanned_at TIMESTAMP DEFAULT NOW(),
-  agent_id INTEGER,
-  agent_code VARCHAR(20),
-  agent_name VARCHAR(150),
-  device_info TEXT,
-  location VARCHAR(255),
-  result VARCHAR(20) NOT NULL,
-  ip_address VARCHAR(64)
-)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_event ON scan_logs(event_id, scanned_at DESC)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_ticket ON scan_logs(ticket_id)`);
-
-console.log("✅ Tables billetterie professionnelle prêtes");
-    await pool.query(`CREATE TABLE IF NOT EXISTS ticket_orders (id SERIAL PRIMARY KEY, order_code VARCHAR(20) UNIQUE NOT NULL, event_id INTEGER NOT NULL REFERENCES events(id), buyer_name VARCHAR(100) NOT NULL, buyer_email VARCHAR(120) NOT NULL, buyer_phone VARCHAR(20) NOT NULL, quantity INTEGER NOT NULL, amount INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'pending', transaction_id VARCHAR(255), access_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW(), paid_at TIMESTAMPTZ)`);
-await pool.query(`CREATE TABLE IF NOT EXISTS tickets (id SERIAL PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES ticket_orders(id), event_id INTEGER NOT NULL REFERENCES events(id), ticket_code VARCHAR(64) UNIQUE NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'valid', used_at TIMESTAMPTZ, used_by VARCHAR(150))`);
-await pool.query(`CREATE TABLE IF NOT EXISTS ticket_scans (id SERIAL PRIMARY KEY, event_id INTEGER NOT NULL, ticket_id INTEGER, code VARCHAR(64), result VARCHAR(20) NOT NULL, admin_email VARCHAR(150), scanned_at TIMESTAMPTZ DEFAULT NOW())`);
-await pool.query(`CREATE TABLE IF NOT EXISTS scanner_agents (event_id INTEGER NOT NULL, admin_id VARCHAR(100) NOT NULL, admin_email VARCHAR(150), first_seen TIMESTAMPTZ DEFAULT NOW(), last_seen TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (event_id, admin_id))`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_orders_event ON ticket_orders(event_id, status)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id, status)`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_scans_event ON ticket_scans(event_id, result)`);
     await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT payment_ref, 'registration' FROM professional_applications WHERE payment_ref IS NOT NULL ON CONFLICT DO NOTHING`);
-await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'subscription' FROM subscription_payments ON CONFLICT DO NOTHING`);
-await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'donation' FROM global_donations WHERE transaction_id IS NOT NULL ON CONFLICT DO NOTHING`);
-    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMPTZ`);
-await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ`);
-await pool.query(`ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS required_documents TEXT`);
+    await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'subscription' FROM subscription_payments ON CONFLICT DO NOTHING`);
+    await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'donation' FROM global_donations WHERE transaction_id IS NOT NULL ON CONFLICT DO NOTHING`);
 
-    // 4. Ajout de la colonne pour la traçabilité dans le journal
-    await pool.query(`ALTER TABLE admin_logs ADD COLUMN IF NOT EXISTS admin_email VARCHAR(255)`);
-    // ✅ INDEX COMPOSITE POUR LA PAGE D'ACCUEIL
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_homepage ON professional_applications(status, subscription_status, created_at DESC)`);
+    // ─────────────────────────────────────────────────────────────
+    // PHASE G — INDEX sur tables de base
+    // ─────────────────────────────────────────────────────────────
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_status ON professional_applications(status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_city ON professional_applications(city)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_profession ON professional_applications(profession)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_sub_status ON professional_applications(subscription_status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_pro_id ON reviews(pro_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_favorites_visitor ON client_favorites(visitor_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_messages_pro_id ON contact_messages(pro_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_agencies_parent ON agencies(parent_pro_id, status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_jobs_status ON job_offers(status, created_at DESC)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_jobs_pro ON job_offers(pro_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_reviews_pro_status ON reviews(pro_id, status)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_created ON professional_applications(created_at DESC)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_favorites_pro ON client_favorites(pro_id, visitor_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_homepage ON professional_applications(status, subscription_status, created_at DESC)`);
+
+    // ─────────────────────────────────────────────────────────────
+    // PHASE H — FIN
+    // ─────────────────────────────────────────────────────────────
     console.log("✅ Base de données connectée");
     app.listen(PORT, "0.0.0.0", () => { console.log(`🚀 TrouveMoi démarré sur le port ${PORT}.`); });
   } catch (error) { console.error("❌ Erreur au démarrage :", error); process.exit(1); }
