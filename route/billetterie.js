@@ -45,21 +45,18 @@ const router = express.Router();
         [String(transactionId), order.id]);
       if (!claimed.rows.length) { await client.query('ROLLBACK'); return { ok: false, reason: 'used' }; }
       await client.query(`UPDATE ticket_orders SET status = 'paid', transaction_id = $1, paid_at = NOW() WHERE id = $2`, [String(transactionId), order.id]);
-      // Incrémenter quantity_sold de la catégorie si applicable
-if (order.category_id) {
-  await client.query(
-    `UPDATE ticket_categories SET quantity_sold = quantity_sold + $1 WHERE id = $2`,
-    [order.quantity, order.category_id]
-  );
-}
-     for (let i = 0; i < order.quantity; i++) {
-  await client.query(
-    `INSERT INTO tickets (order_id, event_id, ticket_code, category_id) VALUES ($1, $2, $3, $4)`,
-    [order.id, order.event_id, 'TM-' + newCode(10), order.category_id || null]
-  );
-}
-await client.query('COMMIT');
-return { ok: true };
+      if (order.category_id) {
+        await client.query(
+          `UPDATE ticket_categories SET quantity_sold = quantity_sold + $1 WHERE id = $2`,
+          [order.quantity, order.category_id]
+        );
+      }
+      for (let i = 0; i < order.quantity; i++) {
+        await client.query(
+          `INSERT INTO tickets (order_id, event_id, ticket_code, category_id) VALUES ($1, $2, $3, $4)`,
+          [order.id, order.event_id, 'TM-' + newCode(10), order.category_id || null]
+        );
+      }
       await client.query('COMMIT');
       return { ok: true };
     } catch (err) {
@@ -270,7 +267,7 @@ router.post('/billetterie/:id(\\d+)/demande-invitation', async (req, res) => {
   
   res.redirect(303, '/billetterie/' + eventId + '?success=' + encodeURIComponent('Votre demande a été envoyée. L\'organisateur vous contactera bientôt.'));
 });
-  
+  // --- COMMANDER (avec blocage si événement privé) ---
 router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
   const back = (m) => res.redirect(303, `/billetterie/${req.params.id}?err=${encodeURIComponent(m)}`);
   if (!(await takeRateLimit('ticket_order_' + clientIp(req), 8, 15 * 60 * 1000))) return back('Trop de tentatives. Réessayez dans quelques minutes.');
@@ -289,9 +286,14 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
     await client.query('BEGIN');
     await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['ticket-event-' + req.params.id]);
     
-    const r = await client.query(`SELECT * FROM events WHERE id = $1 AND status = 'published' AND event_date > NOW()`, [req.params.id]);
+    // ✅ CORRECTION : bloquer les événements privés
+    const r = await client.query(
+      `SELECT * FROM events WHERE id = $1 AND status = 'published' AND event_date > NOW() AND COALESCE(is_private, false) = false`,
+      [req.params.id]
+    );
     const ev = r.rows[0];
     if (!ev) { await client.query('ROLLBACK'); return back('Événement indisponible.'); }
+    if (ev.is_private) { await client.query('ROLLBACK'); return back('Cet événement est privé. Il faut une invitation pour s\'inscrire.'); }
 
     let categoryPrice = ev.ticket_price;
     
@@ -326,6 +328,7 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
     console.error(err); back('Erreur, réessayez.');
   } finally { client.release(); }
 });
+
   router.get('/billetterie/paiement/:code', async (req, res) => {
     noStore(res);
     try {
@@ -364,6 +367,7 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
       const order = r.rows[0];
       if (!order) return res.status(404).send(msgPage('Commande introuvable', ''));
       if (order.status === 'paid') return res.redirect(303, '/mes-billets/' + order.access_token);
+      // ✅ On passe order.amount en 2ᵉ argument (avec la nouvelle signature côté server.js)
       const v = await verifyKkiapayTransaction(tid, order.amount);
       if (!v.success) return res.status(402).send(msgPage('Paiement non confirmé', `<p>Nous n'avons pas pu confirmer votre paiement. Si vous avez été débité, contactez-nous avec votre numéro de commande <strong>${e(order.order_code)}</strong> et l'identifiant de transaction <strong>${e(tid)}</strong>.</p>`));
       const f = await finalizeOrder(order, tid);
@@ -422,10 +426,11 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
   const typeAcces = o.order_type === 'invitation' ? 'Sur invitation' : categoryName;
   
   // Si un template est configuré, on utilise la version stylisée
-  if (ev.ticket_template_url) {
+  // ✅ CORRECTION : o.ticket_template_url (pas ev.ticket_template_url)
+  if (o.ticket_template_url) {
     items.push(`
       <div id="ticket-${n}" style="position:relative; width:100%; max-width:600px; margin:0 auto 16px; aspect-ratio:3/2; ${used || revoked ? 'opacity:0.55;' : ''}">
-        <img src="${e(evImg(ev.ticket_template_url, 1536))}" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">
+        <img src="${e(evImg(o.ticket_template_url, 1536))}" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">
         
         <!-- Case 1: Nom (top 16%, right 12%, width 22%, height 6%) -->
         <div style="position:absolute; top:16.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; padding:0 4px; text-align:center; overflow:hidden;">
@@ -494,7 +499,6 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
 `, null));
     } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
   });
-
   // ==========================================
 // BLOC 3 : SCANNER AGENTS SÉCURISÉS
 // ==========================================
@@ -537,7 +541,6 @@ async function getScanAgent(req) {
   if (!r.rows.length) return null;
   const agent = r.rows[0];
   if (agent.event_status !== 'published' && agent.event_status !== 'closed') return null;
-  // Prolonge la session de 5 min à chaque requête (sliding window)
   await pool.query(
     `UPDATE event_agents SET session_expires_at = NOW() + INTERVAL '5 minutes', last_activity_at = NOW() WHERE id = $1`,
     [agentId]
@@ -562,7 +565,7 @@ async function clearScanSession(req, res, agentId) {
   res.append('Set-Cookie', `${SCAN_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
 }
 
-  // --- PAGE LOGIN AGENT ---
+// --- PAGE LOGIN AGENT ---
 router.get('/scan', async (req, res) => {
   noStore(res);
   const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 150))}</p>` : '';
@@ -598,12 +601,10 @@ router.post('/scan/login', async (req, res) => {
   if (!agent || (agent.event_status !== 'published' && agent.event_status !== 'closed')) {
     return res.redirect(303, '/scan?err=' + encodeURIComponent('Code invalide ou accès révoqué.'));
   }
-  // Vérifier l'expiration (48h après l'événement max)
   const expTime = new Date(agent.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
   if (Date.now() > expTime) {
     return res.redirect(303, '/scan?err=' + encodeURIComponent('Cet événement est terminé.'));
   }
-  // Créer la session
   const token = crypto.randomBytes(32).toString('hex');
   const hash = hashToken(token);
   await pool.query(
@@ -714,7 +715,6 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
   if (!code) return res.status(400).json({ result: 'invalid' });
 
   try {
-    // Time-Lock global de l'événement
     const evRes = await pool.query(`SELECT scan_opens_at FROM events WHERE id = $1`, [eventId]);
     const scanOpensAt = evRes.rows[0]?.scan_opens_at;
     if (scanOpensAt && new Date() < new Date(scanOpensAt)) {
@@ -728,43 +728,42 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
 
     let result, extra = {}, ticketId = null;
     const ticketCheck = await pool.query(
-  `SELECT id, order_id, status, used_at, valid_from, is_revoked, revoked_reason FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
-  [code, eventId]
-);
+      `SELECT id, order_id, status, used_at, valid_from, is_revoked, revoked_reason FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
+      [code, eventId]
+    );
 
     if (!ticketCheck.rows.length) {
-  result = 'invalid';
-} else {
-  const tk = ticketCheck.rows[0];
-  
-  if (tk.is_revoked) {
-    result = 'revoked';
-    ticketId = tk.id;
-    extra = { message: 'Ce billet a été révoqué' + (tk.revoked_reason ? ': ' + tk.revoked_reason : '') };
-  } else if (tk.status === 'used') {
-    result = 'duplicate';
-    ticketId = tk.id;
-    extra = { used_at: fmtDate(tk.used_at) };
-  } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
-    result = 'too_early';
-    ticketId = tk.id;
-    extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
-  } else {
-    const upd = await pool.query(
-      `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
-      ['agent:' + agent.code, tk.id]
-    );
-    if (upd.rows.length) {
-      result = 'valid'; ticketId = upd.rows[0].id;
-      const info = await pool.query(
-        `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
-        [upd.rows[0].order_id, ticketId]
-      );
-      extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
-    } else { result = 'duplicate'; ticketId = tk.id; }
-  }
-}
-    // Log complet
+      result = 'invalid';
+    } else {
+      const tk = ticketCheck.rows[0];
+      if (tk.is_revoked) {
+        result = 'revoked';
+        ticketId = tk.id;
+        extra = { message: 'Ce billet a été révoqué' + (tk.revoked_reason ? ': ' + tk.revoked_reason : '') };
+      } else if (tk.status === 'used') {
+        result = 'duplicate';
+        ticketId = tk.id;
+        extra = { used_at: fmtDate(tk.used_at) };
+      } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
+        result = 'too_early';
+        ticketId = tk.id;
+        extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
+      } else {
+        const upd = await pool.query(
+          `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
+          ['agent:' + agent.code, tk.id]
+        );
+        if (upd.rows.length) {
+          result = 'valid'; ticketId = upd.rows[0].id;
+          const info = await pool.query(
+            `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
+            [upd.rows[0].order_id, ticketId]
+          );
+          extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
+        } else { result = 'duplicate'; ticketId = tk.id; }
+      }
+    }
+
     await pool.query(
       `INSERT INTO scan_logs (ticket_id, event_id, agent_id, agent_code, agent_name, device_info, result, ip_address)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
@@ -782,100 +781,99 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
     res.status(500).json({ result: 'error' });
   }
 });
-  // SCANNER (super admin + modérateurs)
-  // ==========================================
-  router.get('/vendor/jsqr.js', (req, res) => {
-    res.set('Cache-Control', 'public, max-age=604800');
-    res.type('application/javascript').sendFile(require.resolve('jsqr/dist/jsQR.js'));
-  });
 
-  router.get('/admin/scanner', requireAdmin, requireSuperAdmin, async (req, res) => {
+// --- VENDOR JSQR ---
+router.get('/vendor/jsqr.js', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=604800');
+  res.type('application/javascript').sendFile(require.resolve('jsqr/dist/jsQR.js'));
+});
+
+// --- SCANNER ADMIN ---
+router.get('/admin/scanner', requireAdmin, requireSuperAdmin, async (req, res) => {
   noStore(res);
-    const csrf = getCsrf(req);
-    const evs = await pool.query(`SELECT id, name, event_date FROM events WHERE status IN ('published','closed') AND event_date > NOW() - INTERVAL '${ORGANIZER_GRACE_HOURS} hours' ORDER BY event_date ASC`);
-    const options = evs.rows.map(ev => `<option value="${ev.id}">${e(ev.name)} — ${e(fmtDate(ev.event_date))}</option>`).join('');
-    res.send(page("Scanner", `<section class="card" style="max-width:520px;margin:20px auto;text-align:center;">
-      <p style="text-align:left;"><a href="/admin/dashboard">← Dashboard admin</a></p>
-      <h2>📷 Scanner d'entrée</h2>
-      ${options ? `<select id="ev" style="width:100%;font-size:16px;padding:10px;">${options}</select>
-      <button class="button" id="startBtn" type="button" style="margin:12px 0;">📷 Activer la caméra</button>
-      <div id="camBox" style="display:none;position:relative;"><video id="video" playsinline muted style="width:100%;border-radius:10px;background:#000;"></video></div>
-      <canvas id="canvas" style="display:none;"></canvas>
-      <div id="result" style="margin:14px 0;padding:22px 10px;border-radius:12px;font-size:22px;font-weight:bold;background:#f3f4f6;color:#374151;">En attente d'un scan…</div>
-      <details><summary>Saisie manuelle du code</summary>
-        <input id="manual" placeholder="TM-XXXXXXXXXXXXXXXXXXXX" style="width:100%;margin:8px 0;"><button class="button" id="manualBtn" type="button">Vérifier</button></details>
-      <p id="stats" style="font-size:14px;color:#6b7280;"></p>` : `<p>Aucun événement actif.</p>`}
-    </section>
-    <script src="/vendor/jsqr.js"></script>
-    <script>
-    (function(){
-      var csrf = ${JSON.stringify(csrf)};
-      var ev = document.getElementById('ev'); if (!ev) return;
-      var video = document.getElementById('video'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
-      var box = document.getElementById('result'), busy = false, last = '', lastAt = 0, running = false;
-      function show(kind, title, sub) {
-        var colors = { ok: ['#16a34a','#fff'], dup: ['#dc2626','#fff'], bad: ['#7f1d1d','#fff'], err: ['#f59e0b','#000'] };
-        var c = colors[kind];
-        box.style.background = c[0]; box.style.color = c[1];
-        box.textContent = '';
-        var t = document.createElement('div'); t.textContent = title; box.appendChild(t);
-        if (sub) { var s = document.createElement('div'); s.style.cssText = 'font-size:15px;font-weight:normal;margin-top:6px;'; s.textContent = sub; box.appendChild(s); }
-        if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? 120 : [200,100,200]);
-      }
-      function post(url, body) {
-        body.csrfToken = csrf;
-        return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
-          .then(function(r){ if (r.redirected || r.status === 401 || r.status === 403) throw new Error('session'); return r.json(); });
-      }
-      function verify(code) {
-  if (busy) return; busy = true;
-  post('/admin/scanner/verify', { 
-    code: code, 
-    event_id: ev.value,
-    device_info: navigator.userAgent || 'unknown',
-    location: '' 
-  }).then(function(d){
-    if (d.result === 'valid') show('ok', '✅ ENTRÉE VALIDE', d.buyer + ' · Billet ' + d.n + '/' + d.total);
-   else if (d.result === 'duplicate') show('dup', '❌ DÉJÀ UTILISÉ', 'Scanné le ' + d.used_at);
-   else if (d.result === 'too_early') show('err', '⏰ TROP TÔT', d.message || 'Le scan n\'est pas encore ouvert');
-   else if (d.result === 'revoked') show('bad', '🚫 BILLET RÉVOQUÉ', d.message || 'Ce billet a été révoqué');
-   else show('bad', '🚫 BILLET INVALIDE', 'Code inconnu ou autre événement');
-          if (d.stats) document.getElementById('stats').textContent = d.stats.validated + ' entrées validées sur ' + d.stats.sold + ' billets vendus';
-        }).catch(function(err){ show('err', err.message === 'session' ? 'Session expirée, reconnectez-vous' : 'Erreur réseau, réessayez'); })
-          .then(function(){ setTimeout(function(){ busy = false; }, 1200); });
-      }
-      function tick() {
-        if (!running) return;
-        if (video.readyState === video.HAVE_ENOUGH_DATA) {
-          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-          var q = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-          if (q && q.data && !busy) {
-            var now = Date.now();
-            if (q.data !== last || now - lastAt > 2500) { last = q.data; lastAt = now; verify(q.data); }
-          }
+  const csrf = getCsrf(req);
+  const evs = await pool.query(`SELECT id, name, event_date FROM events WHERE status IN ('published','closed') AND event_date > NOW() - INTERVAL '${ORGANIZER_GRACE_HOURS} hours' ORDER BY event_date ASC`);
+  const options = evs.rows.map(ev => `<option value="${ev.id}">${e(ev.name)} — ${e(fmtDate(ev.event_date))}</option>`).join('');
+  res.send(page("Scanner", `<section class="card" style="max-width:520px;margin:20px auto;text-align:center;">
+    <p style="text-align:left;"><a href="/admin/dashboard">← Dashboard admin</a></p>
+    <h2>📷 Scanner d'entrée</h2>
+    ${options ? `<select id="ev" style="width:100%;font-size:16px;padding:10px;">${options}</select>
+    <button class="button" id="startBtn" type="button" style="margin:12px 0;">📷 Activer la caméra</button>
+    <div id="camBox" style="display:none;position:relative;"><video id="video" playsinline muted style="width:100%;border-radius:10px;background:#000;"></video></div>
+    <canvas id="canvas" style="display:none;"></canvas>
+    <div id="result" style="margin:14px 0;padding:22px 10px;border-radius:12px;font-size:22px;font-weight:bold;background:#f3f4f6;color:#374151;">En attente d'un scan…</div>
+    <details><summary>Saisie manuelle du code</summary>
+      <input id="manual" placeholder="TM-XXXXXXXXXXXXXXXXXXXX" style="width:100%;margin:8px 0;"><button class="button" id="manualBtn" type="button">Vérifier</button></details>
+    <p id="stats" style="font-size:14px;color:#6b7280;"></p>` : `<p>Aucun événement actif.</p>`}
+  </section>
+  <script src="/vendor/jsqr.js"></script>
+  <script>
+  (function(){
+    var csrf = ${JSON.stringify(csrf)};
+    var ev = document.getElementById('ev'); if (!ev) return;
+    var video = document.getElementById('video'), canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    var box = document.getElementById('result'), busy = false, last = '', lastAt = 0, running = false;
+    function show(kind, title, sub) {
+      var colors = { ok: ['#16a34a','#fff'], dup: ['#dc2626','#fff'], bad: ['#7f1d1d','#fff'], err: ['#f59e0b','#000'] };
+      var c = colors[kind];
+      box.style.background = c[0]; box.style.color = c[1];
+      box.textContent = '';
+      var t = document.createElement('div'); t.textContent = title; box.appendChild(t);
+      if (sub) { var s = document.createElement('div'); s.style.cssText = 'font-size:15px;font-weight:normal;margin-top:6px;'; s.textContent = sub; box.appendChild(s); }
+      if (navigator.vibrate) navigator.vibrate(kind === 'ok' ? 120 : [200,100,200]);
+    }
+    function post(url, body) {
+      body.csrfToken = csrf;
+      return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', body: JSON.stringify(body) })
+        .then(function(r){ if (r.redirected || r.status === 401 || r.status === 403) throw new Error('session'); return r.json(); });
+    }
+    function verify(code) {
+      if (busy) return; busy = true;
+      post('/admin/scanner/verify', { 
+        code: code, 
+        event_id: ev.value,
+        device_info: navigator.userAgent || 'unknown',
+        location: '' 
+      }).then(function(d){
+        if (d.result === 'valid') show('ok', '✅ ENTRÉE VALIDE', d.buyer + ' · Billet ' + d.n + '/' + d.total);
+       else if (d.result === 'duplicate') show('dup', '❌ DÉJÀ UTILISÉ', 'Scanné le ' + d.used_at);
+       else if (d.result === 'too_early') show('err', '⏰ TROP TÔT', d.message || 'Le scan n\'est pas encore ouvert');
+       else if (d.result === 'revoked') show('bad', '🚫 BILLET RÉVOQUÉ', d.message || 'Ce billet a été révoqué');
+       else show('bad', '🚫 BILLET INVALIDE', 'Code inconnu ou autre événement');
+        if (d.stats) document.getElementById('stats').textContent = d.stats.validated + ' entrées validées sur ' + d.stats.sold + ' billets vendus';
+      }).catch(function(err){ show('err', err.message === 'session' ? 'Session expirée, reconnectez-vous' : 'Erreur réseau, réessayez'); })
+        .then(function(){ setTimeout(function(){ busy = false; }, 1200); });
+    }
+    function tick() {
+      if (!running) return;
+      if (video.readyState === video.HAVE_ENOUGH_DATA) {
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        var img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        var q = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+        if (q && q.data && !busy) {
+          var now = Date.now();
+          if (q.data !== last || now - lastAt > 2500) { last = q.data; lastAt = now; verify(q.data); }
         }
-        requestAnimationFrame(tick);
       }
-      document.getElementById('startBtn').addEventListener('click', function(){
-        navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function(stream){
-          video.srcObject = stream; video.play(); document.getElementById('camBox').style.display = 'block'; running = true; tick();
-        }).catch(function(){ show('err', 'Caméra refusée ou indisponible'); });
-      });
-      document.getElementById('manualBtn').addEventListener('click', function(){
-        var v = document.getElementById('manual').value.trim(); if (v) verify(v);
-      });
-      function ping() { post('/admin/scanner/ping', { event_id: ev.value }).catch(function(){}); }
-      ping(); setInterval(ping, 20000);
-      ev.addEventListener('change', ping);
-    })();
-    </script>`, null));
-  });
+      requestAnimationFrame(tick);
+    }
+    document.getElementById('startBtn').addEventListener('click', function(){
+      navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function(stream){
+        video.srcObject = stream; video.play(); document.getElementById('camBox').style.display = 'block'; running = true; tick();
+      }).catch(function(){ show('err', 'Caméra refusée ou indisponible'); });
+    });
+    document.getElementById('manualBtn').addEventListener('click', function(){
+      var v = document.getElementById('manual').value.trim(); if (v) verify(v);
+    });
+    function ping() { post('/admin/scanner/ping', { event_id: ev.value }).catch(function(){}); }
+    ping(); setInterval(ping, 20000);
+    ev.addEventListener('change', ping);
+  })();
+  </script>`, null));
+});
 
-  // ==========================================
-// BLOC 2 : NOTIFICATION DES ACHETEURS
-// ==========================================
+// --- NOTIFICATION DES ACHETEURS ---
 async function notifyAllBuyers(eventId, subject, messageText) {
   const buyers = await pool.query(
     `SELECT DISTINCT buyer_name, buyer_email, buyer_phone FROM ticket_orders 
@@ -890,7 +888,6 @@ async function notifyAllBuyers(eventId, subject, messageText) {
     let buyerSent = false;
     let channel = null;
 
-    // 1. Email en priorité (gratuit)
     if (b.buyer_email && sendEmailInfobip) {
       try {
         const html = `<p>Bonjour <strong>${b.buyer_name}</strong>,</p><p>${messageText}</p><p style="margin-top:20px;color:#64748b;font-size:13px;">— L'équipe TrouveMoi</p>`;
@@ -899,7 +896,6 @@ async function notifyAllBuyers(eventId, subject, messageText) {
       } catch (e) { console.error(`Erreur email à ${b.buyer_email}:`, e.message); }
     }
 
-    // 2. SMS en secours (si pas d'email ou email échoué)
     if (!buyerSent && b.buyer_phone && sendSMS) {
       try {
         const r = await sendSMS(b.buyer_phone, `TrouveMoi: ${messageText}`);
@@ -913,28 +909,34 @@ async function notifyAllBuyers(eventId, subject, messageText) {
 
   return { total: buyers.rows.length, sent, failed, results };
 }
-  async function eventStats(eventId) {
-    const r = await pool.query(`SELECT
-      (SELECT COALESCE(SUM(quantity),0)::int FROM ticket_orders WHERE event_id = $1 AND status = 'paid') AS sold,
-      (SELECT COUNT(*)::int FROM tickets WHERE event_id = $1 AND status = 'used') AS validated,
-      (SELECT COUNT(*)::int FROM ticket_scans WHERE event_id = $1 AND result = 'duplicate') AS duplicates,
-      (SELECT COUNT(*)::int FROM ticket_scans WHERE event_id = $1 AND result = 'invalid') AS invalids,
-      (SELECT COALESCE(SUM(amount),0)::int FROM ticket_orders WHERE event_id = $1 AND status = 'paid') AS revenue`, [eventId]);
-    return r.rows[0];
-  }
 
-  async function touchAgent(eventId, admin) {
-    await pool.query(`INSERT INTO scanner_agents (event_id, admin_id, admin_email, last_seen) VALUES ($1,$2,$3,NOW())
-      ON CONFLICT (event_id, admin_id) DO UPDATE SET last_seen = NOW()`, [eventId, String(admin.adminId || admin.email), admin.email || null]);
-  }
+async function eventStats(eventId) {
+  const r = await pool.query(`SELECT
+    (SELECT COALESCE(SUM(quantity),0)::int FROM ticket_orders WHERE event_id = $1 AND status = 'paid') AS sold,
+    (SELECT COUNT(*)::int FROM tickets WHERE event_id = $1 AND status = 'used') AS validated,
+    (SELECT COUNT(*)::int FROM ticket_scans WHERE event_id = $1 AND result = 'duplicate') AS duplicates,
+    (SELECT COUNT(*)::int FROM ticket_scans WHERE event_id = $1 AND result = 'invalid') AS invalids,
+    (SELECT COALESCE(SUM(amount),0)::int FROM ticket_orders WHERE event_id = $1 AND status = 'paid') AS revenue`, [eventId]);
+  return r.rows[0];
+}
 
-  router.post('/admin/scanner/ping', requireAdmin, verifyCsrf, async (req, res) => {
-    const id = parseInt(req.body.event_id, 10);
-    if (!Number.isInteger(id)) return res.json({ ok: false });
-    try { await touchAgent(id, req.adminSession); res.json({ ok: true }); } catch (err) { res.json({ ok: false }); }
-  });
+// ✅ CORRECTION : utiliser admin.jti au lieu de admin.adminId
+async function touchAgent(eventId, admin) {
+  const adminKey = String(admin.jti || admin.email || 'unknown');
+  await pool.query(
+    `INSERT INTO scanner_agents (event_id, admin_id, admin_email, last_seen) VALUES ($1,$2,$3,NOW())
+     ON CONFLICT (event_id, admin_id) DO UPDATE SET last_seen = NOW()`,
+    [eventId, adminKey, admin.email || null]
+  );
+}
 
-  router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) => {
+router.post('/admin/scanner/ping', requireAdmin, verifyCsrf, async (req, res) => {
+  const id = parseInt(req.body.event_id, 10);
+  if (!Number.isInteger(id)) return res.json({ ok: false });
+  try { await touchAgent(id, req.adminSession); res.json({ ok: true }); } catch (err) { res.json({ ok: false }); }
+});
+
+router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.body.event_id, 10);
   const code = String(req.body.code || '').trim().slice(0, 64);
   const deviceInfo = String(req.body.device_info || '').slice(0, 500);
@@ -947,69 +949,67 @@ async function notifyAllBuyers(eventId, subject, messageText) {
   try {
     await touchAgent(eventId, adm);
 
-    // 1. Vérifier l'heure d'ouverture des scans pour l'événement (Time-Lock global)
     const evRes = await pool.query(`SELECT scan_opens_at FROM events WHERE id = $1`, [eventId]);
     const scanOpensAt = evRes.rows[0]?.scan_opens_at;
     if (scanOpensAt && new Date() < new Date(scanOpensAt)) {
       await pool.query(
         `INSERT INTO scan_logs (event_id, agent_id, agent_code, agent_name, device_info, location, result, ip_address)
          VALUES ($1,$2,$3,$4,$5,$6,'too_early',$7)`,
-        [eventId, adm.adminId || null, adm.code || null, adm.email || null, deviceInfo, location, ip]
+        [eventId, adm.jti || null, 'admin', adm.email || null, deviceInfo, location, ip]
       );
       return res.json({ result: 'too_early', message: 'Trop tôt : le scan ouvre le ' + fmtDate(scanOpensAt) });
     }
 
     let result, extra = {}, ticketId = null;
 
-    // 2. Vérifier le valid_from spécifique du ticket + statut valide
     const ticketCheck = await pool.query(
-  `SELECT id, order_id, status, used_at, valid_from, is_revoked, revoked_reason FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
-  [code, eventId]
-);
+      `SELECT id, order_id, status, used_at, valid_from, is_revoked, revoked_reason FROM tickets WHERE ticket_code = $1 AND event_id = $2`,
+      [code, eventId]
+    );
 
     if (!ticketCheck.rows.length) {
-  result = 'invalid';
-} else {
-  const tk = ticketCheck.rows[0];
-  
-  if (tk.is_revoked) {
-    result = 'revoked';
-    ticketId = tk.id;
-    extra = { message: 'Ce billet a été révoqué' + (tk.revoked_reason ? ': ' + tk.revoked_reason : '') };
-  } else if (tk.status === 'used') {
-    result = 'duplicate';
-    ticketId = tk.id;
-    extra = { used_at: fmtDate(tk.used_at) };
-  } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
-    result = 'too_early';
-    ticketId = tk.id;
-    extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
-  } else {
-    const upd = await pool.query(
-      `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
-      ['agent:' + agent.code, tk.id]
-    );
-    if (upd.rows.length) {
-      result = 'valid'; ticketId = upd.rows[0].id;
-      const info = await pool.query(
-        `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
-        [upd.rows[0].order_id, ticketId]
-      );
-      extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
-    } else { result = 'duplicate'; ticketId = tk.id; }
-  }
-}
-    // 3. Journal complet dans scan_logs
+      result = 'invalid';
+    } else {
+      const tk = ticketCheck.rows[0];
+      if (tk.is_revoked) {
+        result = 'revoked';
+        ticketId = tk.id;
+        extra = { message: 'Ce billet a été révoqué' + (tk.revoked_reason ? ': ' + tk.revoked_reason : '') };
+      } else if (tk.status === 'used') {
+        result = 'duplicate';
+        ticketId = tk.id;
+        extra = { used_at: fmtDate(tk.used_at) };
+      } else if (tk.valid_from && new Date() < new Date(tk.valid_from)) {
+        result = 'too_early';
+        ticketId = tk.id;
+        extra = { message: 'Trop tôt : valable à partir du ' + fmtDate(tk.valid_from) };
+      } else {
+        // ✅ CORRECTION : 'agent:' + agent.code → 'admin:' + adm.jti (agent n'existait pas)
+        const upd = await pool.query(
+          `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
+          ['admin:' + (adm.jti || 'unknown'), tk.id]
+        );
+        if (upd.rows.length) {
+          result = 'valid'; ticketId = upd.rows[0].id;
+          const info = await pool.query(
+            `SELECT o.buyer_name, o.quantity, (SELECT COUNT(*)::int FROM tickets t2 WHERE t2.order_id = o.id AND t2.id <= $2) AS n FROM ticket_orders o WHERE o.id = $1`,
+            [upd.rows[0].order_id, ticketId]
+          );
+          extra = { buyer: info.rows[0].buyer_name, n: info.rows[0].n, total: info.rows[0].quantity };
+        } else { result = 'duplicate'; ticketId = tk.id; }
+      }
+    }
+
+    // ✅ CORRECTION : adm.jti au lieu de adm.adminId, 'admin' au lieu de adm.code
     await pool.query(
       `INSERT INTO scan_logs (ticket_id, event_id, agent_id, agent_code, agent_name, device_info, location, result, ip_address)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [ticketId, eventId, adm.adminId || null, adm.code || null, adm.email || null, deviceInfo, location, result, ip]
+      [ticketId, eventId, adm.jti || null, 'admin', adm.email || null, deviceInfo, location, result, ip]
     );
 
-    // On garde aussi ticket_scans pour compatibilité
     await pool.query(
       `INSERT INTO ticket_scans (event_id, ticket_id, code, result, admin_email) VALUES ($1,$2,$3,$4,$5)`,
-      [eventId, ticketId, code, result, adm.email || null]
+      [eventId, ticketId, code, result, 'admin:' + (adm.jti || 'unknown')]
     );
 
     const s = await eventStats(eventId);
@@ -1024,283 +1024,280 @@ async function notifyAllBuyers(eventId, subject, messageText) {
   // SUPER ADMIN : gestion des événements
   // ==========================================
   router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, res) => {
-  noStore(res);
-  const csrf = getCsrf(req);
-  const filter = String(req.query.filter || 'all');
-  
-  const evs = await pool.query(`SELECT * FROM events ORDER BY event_date DESC`);
-  
-  // Stats pour chaque événement
-  const eventsWithStats = [];
-  for (const ev of evs.rows) {
-    const s = await eventStats(ev.id);
-    eventsWithStats.push({ ...ev, stats: s });
-  }
-  
-  // Filtres
-  const now = new Date();
-  const isPast = (ev) => new Date(ev.event_date) < now || ev.status === 'closed' || ev.status === 'cancelled';
-  const isLive = (ev) => ev.status === 'published' && new Date(ev.event_date) >= now;
-  const isDraft = (ev) => ev.status === 'draft';
-  
-  const filtered = eventsWithStats.filter(ev => {
-    if (filter === 'all') return true;
-    if (filter === 'draft') return isDraft(ev);
-    if (filter === 'published') return isLive(ev);
-    if (filter === 'past') return isPast(ev);
-    return true;
-  });
-  
-  const counts = {
-    all: eventsWithStats.length,
-    draft: eventsWithStats.filter(isDraft).length,
-    published: eventsWithStats.filter(isLive).length,
-    past: eventsWithStats.filter(isPast).length
-  };
-  
-  // Badges
-  const statusBadge = (ev) => {
-    if (ev.status === 'cancelled') return '<span style="background:#dc2626;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🚫 Annulé</span>';
-    if (ev.status === 'closed') return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Clôturé</span>';
-    if (isPast(ev)) return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Terminé</span>';
-    if (ev.status === 'draft') return '<span style="background:#f59e0b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🟡 Brouillon</span>';
-    if (ev.postponed_to) return '<span style="background:#f59e0b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">📅 Reporté</span>';
-    return '<span style="background:#10b981;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🟢 En ligne</span>';
-  };
-  
-  const typeBadge = (ev) => ev.is_private 
-    ? '<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🔒 PRIVÉ</span>' 
-    : '<span style="background:#0ea5e9;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🌐 PUBLIC</span>';
-  
-  // Cartes événements
-  const cards = filtered.map(ev => {
-    const s = ev.stats;
-    const percent = ev.capacity > 0 ? Math.round((s.sold / ev.capacity) * 100) : 0;
-    const canPublish = ev.status === 'draft';
+    noStore(res);
+    const csrf = getCsrf(req);
+    const filter = String(req.query.filter || 'all');
     
-    return `
-      <div style="background:white; border-radius:14px; padding:14px; margin-bottom:12px; border:1px solid #e2e8f0; box-shadow:0 2px 8px rgba(0,0,0,0.04); display:flex; gap:14px; align-items:flex-start;">
-        ${ev.image_url 
-          ? `<img src="${e(evImg(ev.image_url, 200))}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:10px;flex-shrink:0;">` 
-          : `<div style="width:80px;height:80px;background:linear-gradient(135deg,#8b5cf6,#6366f1);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;flex-shrink:0;">🎟️</div>`
-        }
-        
-        <div style="flex:1; min-width:0;">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
-            ${typeBadge(ev)}
-            ${statusBadge(ev)}
-          </div>
-          <a href="/admin/billetterie/${ev.id}" style="text-decoration:none; color:#0f172a;">
-            <div style="font-weight:bold; font-size:15px; margin-bottom:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${e(ev.name)}</div>
-          </a>
-          <div style="font-size:12px; color:#64748b; margin-bottom:4px;">📅 ${e(fmtDate(ev.event_date))}</div>
-          <div style="font-size:12px; color:#64748b; margin-bottom:8px;">📍 ${e(ev.venue)}</div>
-          
-          <div style="display:flex; gap:12px; font-size:12px; color:#475569; margin-bottom:8px; flex-wrap:wrap;">
-            <span>🎟️ <strong>${s.sold}/${ev.capacity}</strong></span>
-            <span>✅ <strong>${s.validated}</strong></span>
-            ${!ev.is_private ? `<span>💰 <strong>${e(fmtMoney(s.revenue))}</strong></span>` : ''}
-          </div>
-          
-          <div style="background:#e2e8f0; border-radius:20px; height:6px; overflow:hidden; margin-bottom:10px;">
-            <div style="width:${percent}%; height:100%; background:linear-gradient(90deg,#10b981,#059669);"></div>
-          </div>
-          
-          <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e40af; color:white; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
-            ${canPublish ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="published"><button type="submit" style="padding:7px 14px; font-size:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Publier</button></form>` : ''}
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
-  
-  const tabBtn = (key, label, count) => {
-    const active = filter === key;
-    return `<a href="/admin/billetterie?filter=${key}" style="flex:1; min-width:100px; text-align:center; padding:10px 8px; border-radius:10px; text-decoration:none; font-size:13px; font-weight:bold; ${active ? 'background:#1e40af; color:white;' : 'background:#f1f5f9; color:#64748b;'}">
-      ${label} <span style="opacity:0.8;">(${count})</span>
-    </a>`;
-  };
-  
-  res.send(page("Billetterie admin", `<section class="card">${adminBack}
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;">
-      <h2 style="margin:0;">🎟️ Billetterie</h2>
-      <a href="/admin/billetterie/nouveau" class="button" style="margin:0; background:#1e40af;">➕ Nouvel événement</a>
-    </div>
+    const evs = await pool.query(`SELECT * FROM events ORDER BY event_date DESC`);
     
-    <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
-      ${tabBtn('all', '📋 Tous', counts.all)}
-      ${tabBtn('draft', '🟡 Brouillons', counts.draft)}
-      ${tabBtn('published', '🟢 En ligne', counts.published)}
-      ${tabBtn('past', '⚫ Passés', counts.past)}
-    </div>
-    
-    ${cards || `<div style="text-align:center; padding:40px 20px; background:#f8fafc; border-radius:12px;">
-      <div style="font-size:40px; margin-bottom:10px;">🎟️</div>
-      <p style="color:#64748b; margin-bottom:15px;">Aucun événement dans cette catégorie.</p>
-      <a href="/admin/billetterie/nouveau" class="button">➕ Créer un événement</a>
-    </div>`}
-  </section>`, null));
-});
-
-  // ==========================================
-// PAGE CRÉATION NOUVEL ÉVÉNEMENT
-// ==========================================
-router.get('/admin/billetterie/nouveau', requireAdmin, requireSuperAdmin, async (req, res) => {
-  noStore(res);
-  const csrf = getCsrf(req);
-  
-  res.send(page("Nouvel événement", `<section class="card" style="max-width:700px; margin:20px auto;">
-    <div style="margin-bottom:20px;">
-      <a href="/admin/billetterie" style="color:#64748b; text-decoration:none; font-size:14px;">← Retour à la billetterie</a>
-    </div>
-    
-    <h1 style="margin-top:0;">➕ Créer un nouvel événement</h1>
-    
-    <form method="POST" action="/admin/billetterie/creer" enctype="multipart/form-data" id="eventForm">
-      <input type="hidden" name="csrfToken" value="${e(csrf)}">
-      
-      <div style="margin-bottom:24px;">
-        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">1. Type d'événement</label>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-          <label style="cursor:pointer; padding:16px; border:2px solid #0ea5e9; border-radius:12px; background:#f0f9ff; display:block;" id="labelPublic">
-            <input type="radio" name="is_private" value="false" checked onchange="toggleEventType()" style="margin-right:8px;">
-            <strong style="font-size:15px;">🌐 Public</strong>
-            <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Payant, visible sur /billetterie</p>
-          </label>
-          <label style="cursor:pointer; padding:16px; border:2px solid #e2e8f0; border-radius:12px; background:#f8fafc; display:block;" id="labelPrivate">
-            <input type="radio" name="is_private" value="true" onchange="toggleEventType()" style="margin-right:8px;">
-            <strong style="font-size:15px;">🔒 Privé</strong>
-            <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Gratuit, sur invitation uniquement</p>
-          </label>
-        </div>
-      </div>
-      
-      <div style="margin-bottom:24px;">
-        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">2. Informations</label>
-        
-        <label style="font-size:13px; font-weight:600;">Nom de l'événement *</label>
-        <input name="name" required maxlength="150" placeholder="Ex: Concert Afro 2026" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
-        
-        <label style="font-size:13px; font-weight:600;">Description</label>
-        <textarea name="description" maxlength="1000" rows="3" placeholder="Décrivez votre événement..." style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;"></textarea>
-        
-        <label style="font-size:13px; font-weight:600;">Lieu *</label>
-        <input name="venue" required maxlength="150" placeholder="Ex: Place de l'Amazone, Cotonou" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
-        
-        <label style="font-size:13px; font-weight:600;">Date et heure *</label>
-        <input name="event_date" type="datetime-local" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
-      </div>
-      
-      <div style="margin-bottom:24px;">
-        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">3. Tarification</label>
-        
-        <div id="publicFields">
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
-            <div>
-              <label style="font-size:13px; font-weight:600;">Prix par billet (FCFA) *</label>
-              <input name="ticket_price" type="number" min="100" value="1000" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
-            </div>
-            <div>
-              <label style="font-size:13px; font-weight:600;">Nombre de places *</label>
-              <input name="capacity" type="number" min="1" max="100000" value="100" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
-            </div>
-          </div>
-        </div>
-        
-        <div id="privateFields" style="display:none;">
-          <label style="font-size:13px; font-weight:600;">Quota d'invitations *</label>
-          <input name="invitation_quota" type="number" min="1" max="10000" value="100" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
-          <p style="font-size:12px; color:#64748b; margin-top:6px;">Un lien d'invitation unique sera généré après création.</p>
-        </div>
-      </div>
-      
-      <div style="margin-bottom:24px;">
-        <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">4. Image / Affiche (optionnel)</label>
-        <input name="image" type="file" accept="image/jpeg,image/png,image/webp" id="imageInput" style="width:100%; padding:10px; border:2px dashed #cbd5e1; border-radius:8px; background:#f8fafc; cursor:pointer;">
-        <div id="imagePreview" style="margin-top:10px; display:none;">
-          <img id="previewImg" style="width:100%; max-height:200px; object-fit:cover; border-radius:8px;">
-        </div>
-      </div>
-      
-      <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <button type="submit" class="button" style="flex:1; min-width:200px; padding:14px; font-size:16px;">💾 Créer en brouillon</button>
-        <a href="/admin/billetterie" style="padding:14px 20px; background:#f1f5f9; color:#475569; border-radius:8px; text-decoration:none; font-weight:bold;">Annuler</a>
-      </div>
-    </form>
-  </section>
-  
-  <script>
-    function toggleEventType() {
-      var isPrivate = document.querySelector('input[name="is_private"]:checked').value === 'true';
-      document.getElementById('publicFields').style.display = isPrivate ? 'none' : 'block';
-      document.getElementById('privateFields').style.display = isPrivate ? 'block' : 'none';
-      
-      document.getElementById('labelPublic').style.borderColor = isPrivate ? '#e2e8f0' : '#0ea5e9';
-      document.getElementById('labelPublic').style.background = isPrivate ? '#f8fafc' : '#f0f9ff';
-      document.getElementById('labelPrivate').style.borderColor = isPrivate ? '#8b5cf6' : '#e2e8f0';
-      document.getElementById('labelPrivate').style.background = isPrivate ? '#faf5ff' : '#f8fafc';
+    const eventsWithStats = [];
+    for (const ev of evs.rows) {
+      const s = await eventStats(ev.id);
+      eventsWithStats.push({ ...ev, stats: s });
     }
     
-    document.getElementById('imageInput').addEventListener('change', function() {
-      const file = this.files[0];
-      if (file) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          document.getElementById('previewImg').src = e.target.result;
-          document.getElementById('imagePreview').style.display = 'block';
-        };
-        reader.readAsDataURL(file);
-      }
+    const now = new Date();
+    const isPast = (ev) => new Date(ev.event_date) < now || ev.status === 'closed' || ev.status === 'cancelled';
+    const isLive = (ev) => ev.status === 'published' && new Date(ev.event_date) >= now;
+    const isDraft = (ev) => ev.status === 'draft';
+    
+    const filtered = eventsWithStats.filter(ev => {
+      if (filter === 'all') return true;
+      if (filter === 'draft') return isDraft(ev);
+      if (filter === 'published') return isLive(ev);
+      if (filter === 'past') return isPast(ev);
+      return true;
     });
     
-    toggleEventType();
-  </script>`, null));
-});
+    const counts = {
+      all: eventsWithStats.length,
+      draft: eventsWithStats.filter(isDraft).length,
+      published: eventsWithStats.filter(isLive).length,
+      past: eventsWithStats.filter(isPast).length
+    };
+    
+    const statusBadge = (ev) => {
+      if (ev.status === 'cancelled') return '<span style="background:#dc2626;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🚫 Annulé</span>';
+      if (ev.status === 'closed') return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Clôturé</span>';
+      if (isPast(ev)) return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Terminé</span>';
+      if (ev.status === 'draft') return '<span style="background:#f59e0b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🟡 Brouillon</span>';
+      if (ev.postponed_to) return '<span style="background:#f59e0b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">📅 Reporté</span>';
+      return '<span style="background:#10b981;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🟢 En ligne</span>';
+    };
+    
+    const typeBadge = (ev) => ev.is_private 
+      ? '<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🔒 PRIVÉ</span>' 
+      : '<span style="background:#0ea5e9;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🌐 PUBLIC</span>';
+    
+    const cards = filtered.map(ev => {
+      const s = ev.stats;
+      const percent = ev.capacity > 0 ? Math.round((s.sold / ev.capacity) * 100) : 0;
+      const canPublish = ev.status === 'draft';
+      
+      return `
+        <div style="background:white; border-radius:14px; padding:14px; margin-bottom:12px; border:1px solid #e2e8f0; box-shadow:0 2px 8px rgba(0,0,0,0.04); display:flex; gap:14px; align-items:flex-start;">
+          ${ev.image_url 
+            ? `<img src="${e(evImg(ev.image_url, 200))}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:10px;flex-shrink:0;">` 
+            : `<div style="width:80px;height:80px;background:linear-gradient(135deg,#8b5cf6,#6366f1);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;flex-shrink:0;">🎟️</div>`
+          }
+          
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+              ${typeBadge(ev)}
+              ${statusBadge(ev)}
+            </div>
+            <a href="/admin/billetterie/${ev.id}" style="text-decoration:none; color:#0f172a;">
+              <div style="font-weight:bold; font-size:15px; margin-bottom:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${e(ev.name)}</div>
+            </a>
+            <div style="font-size:12px; color:#64748b; margin-bottom:4px;">📅 ${e(fmtDate(ev.event_date))}</div>
+            <div style="font-size:12px; color:#64748b; margin-bottom:8px;">📍 ${e(ev.venue)}</div>
+            
+            <div style="display:flex; gap:12px; font-size:12px; color:#475569; margin-bottom:8px; flex-wrap:wrap;">
+              <span>🎟️ <strong>${s.sold}/${ev.capacity}</strong></span>
+              <span>✅ <strong>${s.validated}</strong></span>
+              ${!ev.is_private ? `<span>💰 <strong>${e(fmtMoney(s.revenue))}</strong></span>` : ''}
+            </div>
+            
+            <div style="background:#e2e8f0; border-radius:20px; height:6px; overflow:hidden; margin-bottom:10px;">
+              <div style="width:${percent}%; height:100%; background:linear-gradient(90deg,#10b981,#059669);"></div>
+            </div>
+            
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e40af; color:white; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
+              ${canPublish ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="published"><button type="submit" style="padding:7px 14px; font-size:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Publier</button></form>` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+    
+    const tabBtn = (key, label, count) => {
+      const active = filter === key;
+      return `<a href="/admin/billetterie?filter=${key}" style="flex:1; min-width:100px; text-align:center; padding:10px 8px; border-radius:10px; text-decoration:none; font-size:13px; font-weight:bold; ${active ? 'background:#1e40af; color:white;' : 'background:#f1f5f9; color:#64748b;'}">
+        ${label} <span style="opacity:0.8;">(${count})</span>
+      </a>`;
+    };
+    
+    res.send(page("Billetterie admin", `<section class="card">${adminBack}
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;">
+        <h2 style="margin:0;">🎟️ Billetterie</h2>
+        <a href="/admin/billetterie/nouveau" class="button" style="margin:0; background:#1e40af;">➕ Nouvel événement</a>
+      </div>
+      
+      <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
+        ${tabBtn('all', '📋 Tous', counts.all)}
+        ${tabBtn('draft', '🟡 Brouillons', counts.draft)}
+        ${tabBtn('published', '🟢 En ligne', counts.published)}
+        ${tabBtn('past', '⚫ Passés', counts.past)}
+      </div>
+      
+      ${cards || `<div style="text-align:center; padding:40px 20px; background:#f8fafc; border-radius:12px;">
+        <div style="font-size:40px; margin-bottom:10px;">🎟️</div>
+        <p style="color:#64748b; margin-bottom:15px;">Aucun événement dans cette catégorie.</p>
+        <a href="/admin/billetterie/nouveau" class="button">➕ Créer un événement</a>
+      </div>`}
+    </section>`, null));
+  });
+
+  // ==========================================
+  // PAGE CRÉATION NOUVEL ÉVÉNEMENT
+  // ==========================================
+  router.get('/admin/billetterie/nouveau', requireAdmin, requireSuperAdmin, async (req, res) => {
+    noStore(res);
+    const csrf = getCsrf(req);
+    
+    res.send(page("Nouvel événement", `<section class="card" style="max-width:700px; margin:20px auto;">
+      <div style="margin-bottom:20px;">
+        <a href="/admin/billetterie" style="color:#64748b; text-decoration:none; font-size:14px;">← Retour à la billetterie</a>
+      </div>
+      
+      <h1 style="margin-top:0;">➕ Créer un nouvel événement</h1>
+      
+      <form method="POST" action="/admin/billetterie/creer" enctype="multipart/form-data" id="eventForm">
+        <input type="hidden" name="csrfToken" value="${e(csrf)}">
+        
+        <div style="margin-bottom:24px;">
+          <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">1. Type d'événement</label>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <label style="cursor:pointer; padding:16px; border:2px solid #0ea5e9; border-radius:12px; background:#f0f9ff; display:block;" id="labelPublic">
+              <input type="radio" name="is_private" value="false" checked onchange="toggleEventType()" style="margin-right:8px;">
+              <strong style="font-size:15px;">🌐 Public</strong>
+              <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Payant, visible sur /billetterie</p>
+            </label>
+            <label style="cursor:pointer; padding:16px; border:2px solid #e2e8f0; border-radius:12px; background:#f8fafc; display:block;" id="labelPrivate">
+              <input type="radio" name="is_private" value="true" onchange="toggleEventType()" style="margin-right:8px;">
+              <strong style="font-size:15px;">🔒 Privé</strong>
+              <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Gratuit, sur invitation uniquement</p>
+            </label>
+          </div>
+        </div>
+        
+        <div style="margin-bottom:24px;">
+          <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">2. Informations</label>
+          
+          <label style="font-size:13px; font-weight:600;">Nom de l'événement *</label>
+          <input name="name" required maxlength="150" placeholder="Ex: Concert Afro 2026" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
+          
+          <label style="font-size:13px; font-weight:600;">Description</label>
+          <textarea name="description" maxlength="1000" rows="3" placeholder="Décrivez votre événement..." style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;"></textarea>
+          
+          <label style="font-size:13px; font-weight:600;">Lieu *</label>
+          <input name="venue" required maxlength="150" placeholder="Ex: Place de l'Amazone, Cotonou" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
+          
+          <label style="font-size:13px; font-weight:600;">Date et heure *</label>
+          <input name="event_date" type="datetime-local" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
+        </div>
+        
+        <div style="margin-bottom:24px;">
+          <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">3. Tarification</label>
+          
+          <div id="publicFields">
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+              <div>
+                <label style="font-size:13px; font-weight:600;">Prix par billet (FCFA) *</label>
+                <input name="ticket_price" type="number" min="100" value="1000" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+              </div>
+              <div>
+                <label style="font-size:13px; font-weight:600;">Nombre de places *</label>
+                <input name="capacity" type="number" min="1" max="100000" value="100" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+              </div>
+            </div>
+          </div>
+          
+          <div id="privateFields" style="display:none;">
+            <label style="font-size:13px; font-weight:600;">Quota d'invitations *</label>
+            <input name="invitation_quota" type="number" min="1" max="10000" value="100" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
+            <p style="font-size:12px; color:#64748b; margin-top:6px;">Un lien d'invitation unique sera généré après création.</p>
+          </div>
+        </div>
+        
+        <div style="margin-bottom:24px;">
+          <label style="display:block; font-weight:bold; margin-bottom:10px; color:#0f172a;">4. Image / Affiche (optionnel)</label>
+          <input name="image" type="file" accept="image/jpeg,image/png,image/webp" id="imageInput" style="width:100%; padding:10px; border:2px dashed #cbd5e1; border-radius:8px; background:#f8fafc; cursor:pointer;">
+          <div id="imagePreview" style="margin-top:10px; display:none;">
+            <img id="previewImg" style="width:100%; max-height:200px; object-fit:cover; border-radius:8px;">
+          </div>
+        </div>
+        
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button type="submit" class="button" style="flex:1; min-width:200px; padding:14px; font-size:16px;">💾 Créer en brouillon</button>
+          <a href="/admin/billetterie" style="padding:14px 20px; background:#f1f5f9; color:#475569; border-radius:8px; text-decoration:none; font-weight:bold;">Annuler</a>
+        </div>
+      </form>
+    </section>
+    
+    <script>
+      function toggleEventType() {
+        var isPrivate = document.querySelector('input[name="is_private"]:checked').value === 'true';
+        document.getElementById('publicFields').style.display = isPrivate ? 'none' : 'block';
+        document.getElementById('privateFields').style.display = isPrivate ? 'block' : 'none';
+        
+        document.getElementById('labelPublic').style.borderColor = isPrivate ? '#e2e8f0' : '#0ea5e9';
+        document.getElementById('labelPublic').style.background = isPrivate ? '#f8fafc' : '#f0f9ff';
+        document.getElementById('labelPrivate').style.borderColor = isPrivate ? '#8b5cf6' : '#e2e8f0';
+        document.getElementById('labelPrivate').style.background = isPrivate ? '#faf5ff' : '#f8fafc';
+      }
+      
+      document.getElementById('imageInput').addEventListener('change', function() {
+        const file = this.files[0];
+        if (file) {
+          const reader = new FileReader();
+          reader.onload = function(e) {
+            document.getElementById('previewImg').src = e.target.result;
+            document.getElementById('imagePreview').style.display = 'block';
+          };
+          reader.readAsDataURL(file);
+        }
+      });
+      
+      toggleEventType();
+    </script>`, null));
+  });
 
   router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.single('image'), verifyCsrf, async (req, res) => {
-  const name = String(req.body.name || '').trim().slice(0, 150);
-  const venue = String(req.body.venue || '').trim().slice(0, 150);
-  const description = String(req.body.description || '').trim().slice(0, 1000);
-  const isPrivate = String(req.body.is_private) === 'true';
-  const dateStr = String(req.body.event_date || '');
-  
-  if (!name || !venue || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr)) {
-    return res.status(400).send(page("Erreur", `<section class="card"><p>Champs invalides.</p>${adminBack}</section>`, null));
-  }
-  
-  let price, cap, invitationToken = null;
-  
-  if (isPrivate) {
-    const quota = parseInt(req.body.invitation_quota, 10);
-    if (!(quota >= 1)) {
-      return res.status(400).send(page("Erreur", `<section class="card"><p>Quota d'invitations invalide.</p>${adminBack}</section>`, null));
+    const name = String(req.body.name || '').trim().slice(0, 150);
+    const venue = String(req.body.venue || '').trim().slice(0, 150);
+    const description = String(req.body.description || '').trim().slice(0, 1000);
+    const isPrivate = String(req.body.is_private) === 'true';
+    const dateStr = String(req.body.event_date || '');
+    
+    if (!name || !venue || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr)) {
+      return res.status(400).send(page("Erreur", `<section class="card"><p>Champs invalides.</p>${adminBack}</section>`, null));
     }
-    price = 0;
-    cap = quota;
-    invitationToken = newCode(24);
-  } else {
-    price = parseInt(req.body.ticket_price, 10);
-    cap = parseInt(req.body.capacity, 10);
-    if (!(price >= 100) || !(cap >= 1)) {
-      return res.status(400).send(page("Erreur", `<section class="card"><p>Prix ou capacité invalide.</p>${adminBack}</section>`, null));
+    
+    let price, cap, invitationToken = null;
+    
+    if (isPrivate) {
+      const quota = parseInt(req.body.invitation_quota, 10);
+      if (!(quota >= 1)) {
+        return res.status(400).send(page("Erreur", `<section class="card"><p>Quota d'invitations invalide.</p>${adminBack}</section>`, null));
+      }
+      price = 0;
+      cap = quota;
+      invitationToken = newCode(24);
+    } else {
+      price = parseInt(req.body.ticket_price, 10);
+      cap = parseInt(req.body.capacity, 10);
+      if (!(price >= 100) || !(cap >= 1)) {
+        return res.status(400).send(page("Erreur", `<section class="card"><p>Prix ou capacité invalide.</p>${adminBack}</section>`, null));
+      }
     }
-  }
-  
-  let imageUrl = null;
-  if (req.file) {
-    try { imageUrl = (await uploadToCloudinary(req.file.buffer, 'trouvemoi/evenements', `event_${Date.now()}_${newCode(4)}`)).secure_url; }
-    catch (err) { return res.status(400).send(page("Erreur", `<section class="card"><p>Photo refusée : ${e(err.message)}</p>${adminBack}</section>`, null)); }
-  }
-  
-  const r = await pool.query(
-    `INSERT INTO events (name, description, venue, event_date, ticket_price, capacity, organizer_token, image_url, is_private, invitation_quota, invitation_token) 
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-    [name, description, venue, dateStr + ':00+01:00', price, cap, newCode(24), imageUrl, isPrivate, isPrivate ? cap : 0, invitationToken]
-  );
-  await logAdminAction('event_created', 'event', r.rows[0].id, `[Par: ${req.adminSession.email}] ${name} (${isPrivate ? 'privé' : 'public'})`);
-  res.redirect(303, '/admin/billetterie/' + r.rows[0].id);
-});
+    
+    let imageUrl = null;
+    if (req.file) {
+      try { imageUrl = (await uploadToCloudinary(req.file.buffer, 'trouvemoi/evenements', `event_${Date.now()}_${newCode(4)}`)).secure_url; }
+      catch (err) { return res.status(400).send(page("Erreur", `<section class="card"><p>Photo refusée : ${e(err.message)}</p>${adminBack}</section>`, null)); }
+    }
+    
+    const r = await pool.query(
+      `INSERT INTO events (name, description, venue, event_date, ticket_price, capacity, organizer_token, image_url, is_private, invitation_quota, invitation_token) 
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [name, description, venue, dateStr + ':00+01:00', price, cap, newCode(24), imageUrl, isPrivate, isPrivate ? cap : 0, invitationToken]
+    );
+    await logAdminAction('event_created', 'event', r.rows[0].id, `[Par: ${req.adminSession.email || req.adminSession.jti}] ${name} (${isPrivate ? 'privé' : 'public'})`);
+    res.redirect(303, '/admin/billetterie/' + r.rows[0].id);
+  });
+
   router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, async (req, res) => {
     noStore(res);
     const csrf = getCsrf(req);
@@ -1311,10 +1308,10 @@ router.get('/admin/billetterie/nouveau', requireAdmin, requireSuperAdmin, async 
     const orders = await pool.query(`SELECT * FROM ticket_orders WHERE event_id = $1 ORDER BY id DESC LIMIT 200`, [ev.id]);
     const orderRows = orders.rows.map(o => `<tr><td>${e(o.order_code)}</td><td>${e(o.buyer_name)}<br><small>${e(o.buyer_phone)} · ${e(o.buyer_email)}</small></td><td>${o.quantity}</td><td>${e(fmtMoney(o.amount))}</td><td>${e(o.status)}</td><td><small>${e(o.transaction_id || '')}</small></td></tr>`).join('');
     const orgUrl = `${APP_URL}/organisateur/${ev.organizer_token}`;
-    const next = ev.status === 'draft' ? ['published', 'Publier'] : ev.status === 'published' ? ['closed', 'Clôturer la vente'] : ['published', 'Rouvrir la vente'];
+    const next = ev.status === 'draft' ? ['published', 'Publier'] : ev.status === 'published' ? ['closed', 'Clôturer la vente'] : ev.status === 'cancelled' ? [null, null] : ['published', 'Rouvrir la vente'];
     res.send(page(ev.name, `<section class="card">${adminBack}<h2>${e(ev.name)}</h2>
       <p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)} · Statut : <strong>${e(ev.status)}</strong></p>
-      <form method="POST" action="/admin/billetterie/${ev.id}/statut" style="display:inline;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="${next[0]}"><button class="button" type="submit">${next[1]}</button></form>
+      ${next[0] ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="display:inline;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="${next[0]}"><button class="button" type="submit">${next[1]}</button></form>` : ''}
       <h3>📊 Bilan</h3>
       <ul><li>Billets vendus : <strong>${s.sold}</strong> / ${ev.capacity}</li><li>Entrées validées : <strong>${s.validated}</strong></li><li>Absents (vendus non entrés) : <strong>${s.sold - s.validated}</strong></li>
       <li>Tentatives en doublon : <strong>${s.duplicates}</strong></li><li>Scans invalides : <strong>${s.invalids}</strong></li><li>Recette : <strong>${e(fmtMoney(s.revenue))}</strong></li></ul>
@@ -1377,7 +1374,7 @@ ${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_activ
   </div>
 ` : `
   <div style="background:#fee2e2; padding:15px; border-radius:8px; margin:15px 0; border-left:4px solid #ef4444;">
-    <h3 style="margin:0 0 8px; color:#991b1b;">🚫 Événement annulé le ${e(fmtDate(ev.cancelled_at))}</h3>
+    <h3 style="margin:0 0 8px; color:#991b1b;">🚫 Événement annulé ${ev.cancelled_at ? 'le ' + e(fmtDate(ev.cancelled_at)) : ''}</h3>
     <p style="margin:0; font-size:14px;"><strong>Raison :</strong> ${e(ev.cancelled_reason || '')}</p>
     <p style="margin:8px 0 0; font-size:13px; color:#7f1d1d;">CSV des acheteurs à télécharger ci-dessous pour les remboursements.</p>
     <a href="/admin/billetterie/${ev.id}/remboursements.csv" class="button" style="background:#dc2626; margin-top:10px;">📥 Télécharger le CSV des remboursements</a>
@@ -1412,36 +1409,34 @@ ${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_activ
         <button class="button" type="submit">Vérifier et émettre les billets</button></form>
      ${ev.is_private ? `
   <div style="background:#f3e8ff;padding:15px;border-radius:8px;margin:15px 0;border-left:4px solid #8b5cf6;">
-    ${ev.is_private ? `
-  <div style="background:#f0f9ff;padding:15px;border-radius:8px;margin:15px 0;border-left:4px solid #0ea5e9;">
-    <h3 style="margin:0 0 8px;">🌐 Visibilité publique (optionnel)</h3>
-    <p style="font-size:13px;color:#475569;margin-bottom:10px;">Si activé, l'événement apparaît sur /billetterie avec un bouton de contact pour demander une invitation.</p>
-    <form method="POST" action="/admin/billetterie/${ev.id}/visible-public">
-      <input type="hidden" name="csrfToken" value="${e(csrf)}">
-      <label style="display:flex;align-items:center;gap:8px;font-weight:bold;margin-bottom:12px;">
-        <input type="checkbox" name="visible" value="true" ${ev.is_public_visible ? 'checked' : ''}> Rendre visible publiquement
-      </label>
-      
-      <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Mode de contact</label>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-        <label style="display:flex;align-items:center;gap:6px;padding:10px;border:2px solid ${ev.contact_mode !== 'form' ? '#10b981' : '#e2e8f0'};border-radius:8px;cursor:pointer;background:white;">
-          <input type="radio" name="contact_mode" value="whatsapp" ${ev.contact_mode !== 'form' ? 'checked' : ''}> 💬 WhatsApp
+    <div style="background:#f0f9ff;padding:15px;border-radius:8px;margin:15px 0;border-left:4px solid #0ea5e9;">
+      <h3 style="margin:0 0 8px;">🌐 Visibilité publique (optionnel)</h3>
+      <p style="font-size:13px;color:#475569;margin-bottom:10px;">Si activé, l'événement apparaît sur /billetterie avec un bouton de contact pour demander une invitation.</p>
+      <form method="POST" action="/admin/billetterie/${ev.id}/visible-public">
+        <input type="hidden" name="csrfToken" value="${e(csrf)}">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:bold;margin-bottom:12px;">
+          <input type="checkbox" name="visible" value="true" ${ev.is_public_visible ? 'checked' : ''}> Rendre visible publiquement
         </label>
-        <label style="display:flex;align-items:center;gap:6px;padding:10px;border:2px solid ${ev.contact_mode === 'form' ? '#10b981' : '#e2e8f0'};border-radius:8px;cursor:pointer;background:white;">
-          <input type="radio" name="contact_mode" value="form" ${ev.contact_mode === 'form' ? 'checked' : ''}> 📝 Formulaire
-        </label>
-      </div>
-      
-      <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Numéro WhatsApp de l'organisateur</label>
-      <input type="tel" name="contact_whatsapp" value="${e(ev.contact_whatsapp || '')}" placeholder="Ex: 2290196579102" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
-      
-      <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Email de l'organisateur (pour formulaire)</label>
-      <input type="email" name="contact_email" value="${e(ev.contact_email || '')}" placeholder="Ex: org@example.com" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
-      
-      <button type="submit" class="button" style="background:#0ea5e9;">💾 Enregistrer</button>
-    </form>
-  </div>
-` : ''}
+        
+        <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Mode de contact</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+          <label style="display:flex;align-items:center;gap:6px;padding:10px;border:2px solid ${ev.contact_mode !== 'form' ? '#10b981' : '#e2e8f0'};border-radius:8px;cursor:pointer;background:white;">
+            <input type="radio" name="contact_mode" value="whatsapp" ${ev.contact_mode !== 'form' ? 'checked' : ''}> 💬 WhatsApp
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;padding:10px;border:2px solid ${ev.contact_mode === 'form' ? '#10b981' : '#e2e8f0'};border-radius:8px;cursor:pointer;background:white;">
+            <input type="radio" name="contact_mode" value="form" ${ev.contact_mode === 'form' ? 'checked' : ''}> 📝 Formulaire
+          </label>
+        </div>
+        
+        <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Numéro WhatsApp de l'organisateur</label>
+        <input type="tel" name="contact_whatsapp" value="${e(ev.contact_whatsapp || '')}" placeholder="Ex: 2290196579102" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+        
+        <label style="font-size:13px;font-weight:bold;display:block;margin-bottom:5px;">Email de l'organisateur (pour formulaire)</label>
+        <input type="email" name="contact_email" value="${e(ev.contact_email || '')}" placeholder="Ex: org@example.com" style="width:100%;padding:10px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+        
+        <button type="submit" class="button" style="background:#0ea5e9;">💾 Enregistrer</button>
+      </form>
+    </div>
     <h3 style="margin:0 0 8px;">🔒 Événement privé (sur invitation)</h3>
     <p style="font-size:13px;margin:0 0 8px;">Lien à partager aux invités :</p>
     <input readonly value="${APP_URL}/invitation/${e(ev.invitation_token || '')}" onclick="this.select()" style="width:100%;font-size:13px;">
@@ -1489,237 +1484,243 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
       </section>`, null));
   });
 
+  // ✅ CORRECTION : bloquer la réouverture d'un événement annulé
   router.post('/admin/billetterie/:id(\\d+)/statut', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
     const st = String(req.body.status);
     if (!['published', 'closed'].includes(st)) return res.status(400).send('Statut invalide');
+    const cur = await pool.query(`SELECT status FROM events WHERE id = $1`, [req.params.id]);
+    if (cur.rows[0]?.status === 'cancelled' && st === 'published') {
+      return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>❌ Un événement annulé ne peut pas être rouvert.</p></section>`, null));
+    }
     await pool.query(`UPDATE events SET status = $1 WHERE id = $2`, [st, req.params.id]);
-    await logAdminAction('event_status', 'event', req.params.id, `[Par: ${req.adminSession.email}] statut → ${st}`);
+    await logAdminAction('event_status', 'event', req.params.id, `[Par: ${req.adminSession.email || req.adminSession.jti}] statut → ${st}`);
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
 
   // --- TOGGLE VISIBLE PUBLIQUEMENT + MODE CONTACT ---
-router.post('/admin/billetterie/:id(\\d+)/visible-public', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const visible = String(req.body.visible) === 'true';
-  const contactMode = String(req.body.contact_mode || 'whatsapp') === 'form' ? 'form' : 'whatsapp';
-  const whatsapp = String(req.body.contact_whatsapp || '').trim().slice(0, 50);
-  const email = String(req.body.contact_email || '').trim().slice(0, 255);
-  
-  await pool.query(
-    `UPDATE events SET is_public_visible = $1, contact_mode = $2, contact_whatsapp = $3, contact_email = $4 WHERE id = $5 AND is_private = true`,
-    [visible, contactMode, whatsapp || null, email || null, eventId]
-  );
-  
-  await logAdminAction('event_visibility_changed', 'event', eventId, `[Par: ${req.adminSession.email}] Visible: ${visible} · Mode: ${contactMode}`);
-  res.redirect(303, '/admin/billetterie/' + eventId);
-});
+  router.post('/admin/billetterie/:id(\\d+)/visible-public', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const visible = String(req.body.visible) === 'true';
+    const contactMode = String(req.body.contact_mode || 'whatsapp') === 'form' ? 'form' : 'whatsapp';
+    const whatsapp = String(req.body.contact_whatsapp || '').trim().slice(0, 50);
+    const email = String(req.body.contact_email || '').trim().slice(0, 255);
+    
+    await pool.query(
+      `UPDATE events SET is_public_visible = $1, contact_mode = $2, contact_whatsapp = $3, contact_email = $4 WHERE id = $5 AND is_private = true`,
+      [visible, contactMode, whatsapp || null, email || null, eventId]
+    );
+    
+    await logAdminAction('event_visibility_changed', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Visible: ${visible} · Mode: ${contactMode}`);
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  });
 
   // --- ANNULER UN ÉVÉNEMENT ---
-router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const reason = String(req.body.reason || '').trim().slice(0, 500);
-  if (!reason) return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Raison obligatoire.</p></section>`, null));
+  router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const reason = String(req.body.reason || '').trim().slice(0, 500);
+    if (!reason) return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Raison obligatoire.</p></section>`, null));
 
-  const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
-  if (!evRes.rows.length) return res.status(404).send(page("Introuvable", `<section class="card">${adminBack}<p>Événement introuvable.</p></section>`, null));
-  const evName = evRes.rows[0].name;
+    const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+    if (!evRes.rows.length) return res.status(404).send(page("Introuvable", `<section class="card">${adminBack}<p>Événement introuvable.</p></section>`, null));
+    const evName = evRes.rows[0].name;
 
-  await pool.query(
-    `UPDATE events SET status = 'cancelled', cancelled_at = NOW(), cancelled_reason = $1 WHERE id = $2`,
-    [reason, eventId]
-  );
+    await pool.query(
+      `UPDATE events SET status = 'cancelled', cancelled_at = NOW(), cancelled_reason = $1 WHERE id = $2`,
+      [reason, eventId]
+    );
 
-  // Récupérer tous les acheteurs pour les notifier (SMS/Email)
-  const buyers = await pool.query(
-    `SELECT DISTINCT buyer_name, buyer_email, buyer_phone FROM ticket_orders WHERE event_id = $1 AND status = 'paid'`,
-    [eventId]
-  );
+    const buyers = await pool.query(
+      `SELECT DISTINCT buyer_name, buyer_email, buyer_phone FROM ticket_orders WHERE event_id = $1 AND status = 'paid'`,
+      [eventId]
+    );
 
-  await logAdminAction('event_cancelled', 'event', eventId, `[Par: ${req.adminSession.email}] Annulation : ${reason} (${buyers.rows.length} acheteurs à notifier)`);
+    await logAdminAction('event_cancelled', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Annulation : ${reason} (${buyers.rows.length} acheteurs à notifier)`);
 
-  // 📧 Envoyer les notifications aux acheteurs
-if (buyers.rows.length > 0) {
-  const notifyResult = await notifyAllBuyers(
-    eventId,
-    `⚠️ Événement annulé : ${evName}`,
-    `L'événement "${evName}" a malheureusement été annulé. Raison : ${reason}. Vous serez remboursé sous 48h. Nous vous prions de nous excuser pour la gêne occasionnée.`
-  );
-  console.log(`📧 Notifications annulation : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
-  await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
-}
+    if (buyers.rows.length > 0) {
+      const notifyResult = await notifyAllBuyers(
+        eventId,
+        `⚠️ Événement annulé : ${evName}`,
+        `L'événement "${evName}" a malheureusement été annulé. Raison : ${reason}. Vous serez remboursé sous 48h. Nous vous prions de nous excuser pour la gêne occasionnée.`
+      );
+      console.log(`📧 Notifications annulation : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
+      await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
+    }
 
-res.redirect(303, '/admin/billetterie/' + eventId);
-}); 
-  
-// --- REPORTER UN ÉVÉNEMENT ---
-router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const dateStr = String(req.body.new_date || '');
-  const message = String(req.body.message || '').trim().slice(0, 500);
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr)) {
-    return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Date invalide.</p></section>`, null));
-  }
-
-  await pool.query(
-    `UPDATE events SET postponed_to = $1, postpone_message = $2 WHERE id = $3`,
-    [dateStr + ':00+01:00', message, eventId]
-  );
-
-  await logAdminAction('event_postponed', 'event', eventId, `[Par: ${req.adminSession.email}] Reporté au ${dateStr}`);
-
-// 📧 Envoyer les notifications aux acheteurs
-const evNameRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
-const evName = evNameRes.rows[0]?.name || 'Événement';
-const dateFmt = new Date(dateStr).toLocaleDateString('fr-FR', { dateStyle: 'full', timeStyle: 'short' });
-
-const notifyResult = await notifyAllBuyers(
-  eventId,
-  `📅 Événement reporté : ${evName}`,
-  `L'événement "${evName}" a été reporté au ${dateFmt}. Vos billets restent valides. ${message ? "Message de l'organisateur : " + message : ""}`
-);
-console.log(`📧 Notifications report : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
-await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
-
-res.redirect(303, '/admin/billetterie/' + eventId);
+    res.redirect(303, '/admin/billetterie/' + eventId);
   });
-  
-// --- CSV DES REMBOURSEMENTS ---
-router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
-  if (!evRes.rows.length) return res.status(404).send('Événement introuvable');
 
-  const orders = await pool.query(
-    `SELECT o.order_code, o.buyer_name, o.buyer_phone, o.buyer_email, o.quantity, o.amount, o.transaction_id, o.paid_at
-     FROM ticket_orders o WHERE o.event_id = $1 AND o.status = 'paid' ORDER BY o.paid_at`,
-    [eventId]
-  );
+  // ✅ CORRECTION : event_date = postponed_to aussi + fuseau horaire dans notification
+  router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const dateStr = String(req.body.new_date || '');
+    const message = String(req.body.message || '').trim().slice(0, 500);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(dateStr)) {
+      return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Date invalide.</p></section>`, null));
+    }
 
-  const escCsv = (v) => {
-    const s = String(v || '').replace(/"/g, '""');
-    return /[",\n]/.test(s) ? `"${s}"` : s;
-  };
+    const newDateFull = dateStr + ':00+01:00';
+    // ✅ On met à jour postponed_to ET event_date (pour que l'événement reste visible sur /billetterie)
+    await pool.query(
+      `UPDATE events SET postponed_to = $1, event_date = $1, postpone_message = $2 WHERE id = $3`,
+      [newDateFull, message, eventId]
+    );
 
-  const header = 'Code commande;Nom;Téléphone;Email;Quantité;Montant (FCFA);ID Transaction;Date paiement\n';
-  const rows = orders.rows.map(o => [
-    escCsv(o.order_code),
-    escCsv(o.buyer_name),
-    escCsv(o.buyer_phone),
-    escCsv(o.buyer_email),
-    o.quantity,
-    o.amount,
-    escCsv(o.transaction_id || ''),
-    o.paid_at ? new Date(o.paid_at).toISOString() : ''
-  ].join(';')).join('\n');
+    await logAdminAction('event_postponed', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Reporté au ${dateStr}`);
 
-  const csv = '\uFEFF' + header + rows; // BOM pour Excel FR
-  const filename = `remboursements_${evRes.rows[0].name.replace(/[^a-zA-Z0-9]/g, '_')}_${eventId}.csv`;
-  res.set('Content-Type', 'text/csv; charset=utf-8');
-  res.set('Content-Disposition', `attachment; filename="${filename}"`);
-  res.send(csv);
-});
+    const evNameRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+    const evName = evNameRes.rows[0]?.name || 'Événement';
+    // ✅ Fuseau horaire Africa/Porto-Novo dans le formatage
+    const dateFmt = new Date(newDateFull).toLocaleDateString('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Porto-Novo' });
+
+    const notifyResult = await notifyAllBuyers(
+      eventId,
+      `📅 Événement reporté : ${evName}`,
+      `L'événement "${evName}" a été reporté au ${dateFmt}. Vos billets restent valides. ${message ? "Message de l'organisateur : " + message : ""}`
+    );
+    console.log(`📧 Notifications report : ${notifyResult.sent}/${notifyResult.total} envoyées (${notifyResult.failed} échecs)`);
+    await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
+
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  });
+
+  // --- CSV DES REMBOURSEMENTS ---
+  router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+    if (!evRes.rows.length) return res.status(404).send('Événement introuvable');
+
+    const orders = await pool.query(
+      `SELECT o.order_code, o.buyer_name, o.buyer_phone, o.buyer_email, o.quantity, o.amount, o.transaction_id, o.paid_at
+       FROM ticket_orders o WHERE o.event_id = $1 AND o.status = 'paid' ORDER BY o.paid_at`,
+      [eventId]
+    );
+
+    // ✅ CORRECTION : ajout du ';' dans la regex
+    const escCsv = (v) => {
+      const s = String(v || '').replace(/"/g, '""');
+      return /[",;\n]/.test(s) ? `"${s}"` : s;
+    };
+
+    const header = 'Code commande;Nom;Téléphone;Email;Quantité;Montant (FCFA);ID Transaction;Date paiement\n';
+    const rows = orders.rows.map(o => [
+      escCsv(o.order_code),
+      escCsv(o.buyer_name),
+      escCsv(o.buyer_phone),
+      escCsv(o.buyer_email),
+      o.quantity,
+      o.amount,
+      escCsv(o.transaction_id || ''),
+      o.paid_at ? new Date(o.paid_at).toISOString() : ''
+    ].join(';')).join('\n');
+
+    const csv = '\uFEFF' + header + rows;
+    const filename = `remboursements_${evRes.rows[0].name.replace(/[^a-zA-Z0-9]/g, '_')}_${eventId}.csv`;
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(csv);
+  });
 
   // --- CSV DES PARTICIPANTS D'UN ÉVÉNEMENT ---
-router.get('/admin/billetterie/:id(\\d+)/participants.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
-  if (!evRes.rows.length) return res.status(404).send('Événement introuvable');
+  router.get('/admin/billetterie/:id(\\d+)/participants.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const evRes = await pool.query(`SELECT name FROM events WHERE id = $1`, [eventId]);
+    if (!evRes.rows.length) return res.status(404).send('Événement introuvable');
 
-  const orders = await pool.query(
-    `SELECT o.buyer_name, o.buyer_phone, o.buyer_email, o.quantity, o.amount, o.order_type, o.order_code,
-            TO_CHAR(o.paid_at, 'YYYY-MM-DD HH24:MI') AS paid_at,
-            (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS entered
-     FROM ticket_orders o
-     WHERE o.event_id = $1 AND o.status = 'paid'
-     ORDER BY o.paid_at`,
-    [eventId]
-  );
-
-  const escCsv = (v) => {
-    const s = String(v == null ? '' : v).replace(/"/g, '""');
-    return /[",\n;]/.test(s) ? `"${s}"` : s;
-  };
-
-  const header = 'Nom;Téléphone;Email;Quantité;Montant (FCFA);Type;Code commande;Date paiement;Entré (O/N)\n';
-  const rows = orders.rows.map(o => [
-    escCsv(o.buyer_name), escCsv(o.buyer_phone), escCsv(o.buyer_email), o.quantity, o.amount,
-    o.order_type === 'invitation' ? 'Invitation' : 'Achat', escCsv(o.order_code),
-    escCsv(o.paid_at), o.entered > 0 ? 'Oui' : 'Non'
-  ].join(';')).join('\n');
-
-  const csv = '\uFEFF' + header + rows;
-  const safeName = evRes.rows[0].name.replace(/[^a-zA-Z0-9]/g, '_');
-  res.set('Content-Type', 'text/csv; charset=utf-8');
-  res.set('Content-Disposition', `attachment; filename="participants_${safeName}_${eventId}.csv"`);
-  res.send(csv);
-});
-  router.post('/admin/billetterie/:id(\\d+)/scan-opens-at', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const val = String(req.body.scan_opens_at || '').trim();
-  const dateVal = val ? val + ':00+01:00' : null;
-  await pool.query(`UPDATE events SET scan_opens_at = $1 WHERE id = $2`, [dateVal, req.params.id]);
-  res.redirect(303, '/admin/billetterie/' + req.params.id);
-});
-  
-  router.post('/admin/billetterie/:id(\\d+)/template', requireAdmin, requireSuperAdmin, upload.single('template'), verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  if (!req.file) return res.redirect(303, '/admin/billetterie/' + eventId);
-  
-  try {
-    const uploaded = await uploadToCloudinary(req.file.buffer, 'trouvemoi/templates', `template_${eventId}_${Date.now()}`, false);
-    await pool.query(`UPDATE events SET ticket_template_url = $1 WHERE id = $2`, [uploaded.secure_url, eventId]);
-    await logAdminAction('ticket_template_uploaded', 'event', eventId, `[Par: ${req.adminSession.email}]`);
-  } catch (e) {
-    console.error('Erreur upload template:', e);
-  }
-  res.redirect(303, '/admin/billetterie/' + eventId);
-});
-  
-// GESTION DES CATÉGORIES DE TICKETS
-router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const name = String(req.body.name || '').trim().slice(0, 100);
-  const price = parseInt(req.body.price, 10);
-  const quantityTotal = parseInt(req.body.quantity_total, 10);
-  const color = String(req.body.color || '#2563eb').slice(0, 20);
-  const description = String(req.body.description || '').trim().slice(0, 500);
-
-  if (!name || !(price >= 0) || !(quantityTotal >= 1)) {
-    return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Champs invalides.</p></section>`, null));
-  }
-
-  try {
-    await pool.query(
-      `INSERT INTO ticket_categories (event_id, name, price, quantity_total, color, description)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [eventId, name, price, quantityTotal, color, description]
+    const orders = await pool.query(
+      `SELECT o.buyer_name, o.buyer_phone, o.buyer_email, o.quantity, o.amount, o.order_type, o.order_code,
+              TO_CHAR(o.paid_at, 'YYYY-MM-DD HH24:MI') AS paid_at,
+              (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS entered
+       FROM ticket_orders o
+       WHERE o.event_id = $1 AND o.status = 'paid'
+       ORDER BY o.paid_at`,
+      [eventId]
     );
-    await logAdminAction('ticket_category_created', 'event', eventId, `[Par: ${req.adminSession.email}] Catégorie "${name}" (${price} F, ${quantityTotal} places)`);
-    res.redirect(303, '/admin/billetterie/' + eventId);
-  } catch (err) {
-    console.error('Erreur création catégorie:', err);
-    res.status(500).send(page("Erreur", `<section class="card">${adminBack}<p>Erreur technique.</p></section>`, null));
-  }
-});
 
-router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const catId = parseInt(req.params.catId, 10);
-  try {
-    // On vérifie qu'aucun ticket n'a encore été vendu dans cette catégorie
-    const check = await pool.query(`SELECT quantity_sold FROM ticket_categories WHERE id = $1 AND event_id = $2`, [catId, eventId]);
-    if (!check.rows.length) {
-      return res.redirect(303, '/admin/billetterie/' + eventId);
+    const escCsv = (v) => {
+      const s = String(v == null ? '' : v).replace(/"/g, '""');
+      return /[",\n;]/.test(s) ? `"${s}"` : s;
+    };
+
+    const header = 'Nom;Téléphone;Email;Quantité;Montant (FCFA);Type;Code commande;Date paiement;Entré (O/N)\n';
+    const rows = orders.rows.map(o => [
+      escCsv(o.buyer_name), escCsv(o.buyer_phone), escCsv(o.buyer_email), o.quantity, o.amount,
+      o.order_type === 'invitation' ? 'Invitation' : 'Achat', escCsv(o.order_code),
+      escCsv(o.paid_at), o.entered > 0 ? 'Oui' : 'Non'
+    ].join(';')).join('\n');
+
+    const csv = '\uFEFF' + header + rows;
+    const safeName = evRes.rows[0].name.replace(/[^a-zA-Z0-9]/g, '_');
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="participants_${safeName}_${eventId}.csv"`);
+    res.send(csv);
+  });
+
+  router.post('/admin/billetterie/:id(\\d+)/scan-opens-at', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const val = String(req.body.scan_opens_at || '').trim();
+    const dateVal = val ? val + ':00+01:00' : null;
+    await pool.query(`UPDATE events SET scan_opens_at = $1 WHERE id = $2`, [dateVal, req.params.id]);
+    res.redirect(303, '/admin/billetterie/' + req.params.id);
+  });
+
+  router.post('/admin/billetterie/:id(\\d+)/template', requireAdmin, requireSuperAdmin, upload.single('template'), verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    if (!req.file) return res.redirect(303, '/admin/billetterie/' + eventId);
+    
+    try {
+      const uploaded = await uploadToCloudinary(req.file.buffer, 'trouvemoi/templates', `template_${eventId}_${Date.now()}`, false);
+      await pool.query(`UPDATE events SET ticket_template_url = $1 WHERE id = $2`, [uploaded.secure_url, eventId]);
+      await logAdminAction('ticket_template_uploaded', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}]`);
+    } catch (e) {
+      console.error('Erreur upload template:', e);
     }
-    if (check.rows[0].quantity_sold > 0) {
-      return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>❌ Impossible de supprimer : des tickets ont déjà été vendus dans cette catégorie.</p></section>`, null));
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  });
+
+  // GESTION DES CATÉGORIES DE TICKETS
+  router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const name = String(req.body.name || '').trim().slice(0, 100);
+    const price = parseInt(req.body.price, 10);
+    const quantityTotal = parseInt(req.body.quantity_total, 10);
+    const color = String(req.body.color || '#2563eb').slice(0, 20);
+    const description = String(req.body.description || '').trim().slice(0, 500);
+
+    if (!name || !(price >= 0) || !(quantityTotal >= 1)) {
+      return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Champs invalides.</p></section>`, null));
     }
-    await pool.query(`DELETE FROM ticket_categories WHERE id = $1 AND event_id = $2`, [catId, eventId]);
-    res.redirect(303, '/admin/billetterie/' + eventId);
-  } catch (err) {
-    console.error('Erreur suppression catégorie:', err);
-    res.redirect(303, '/admin/billetterie/' + eventId);
-  }
-});
+
+    try {
+      await pool.query(
+        `INSERT INTO ticket_categories (event_id, name, price, quantity_total, color, description)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [eventId, name, price, quantityTotal, color, description]
+      );
+      await logAdminAction('ticket_category_created', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Catégorie "${name}" (${price} F, ${quantityTotal} places)`);
+      res.redirect(303, '/admin/billetterie/' + eventId);
+    } catch (err) {
+      console.error('Erreur création catégorie:', err);
+      res.status(500).send(page("Erreur", `<section class="card">${adminBack}<p>Erreur technique.</p></section>`, null));
+    }
+  });
+
+  router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const catId = parseInt(req.params.catId, 10);
+    try {
+      const check = await pool.query(`SELECT quantity_sold FROM ticket_categories WHERE id = $1 AND event_id = $2`, [catId, eventId]);
+      if (!check.rows.length) {
+        return res.redirect(303, '/admin/billetterie/' + eventId);
+      }
+      if (check.rows[0].quantity_sold > 0) {
+        return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>❌ Impossible de supprimer : des tickets ont déjà été vendus dans cette catégorie.</p></section>`, null));
+      }
+      await pool.query(`DELETE FROM ticket_categories WHERE id = $1 AND event_id = $2`, [catId, eventId]);
+      res.redirect(303, '/admin/billetterie/' + eventId);
+    } catch (err) {
+      console.error('Erreur suppression catégorie:', err);
+      res.redirect(303, '/admin/billetterie/' + eventId);
+    }
+  });
 
   router.post('/admin/billetterie/:id(\\d+)/recuperer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
     const back = (m) => res.status(400).send(page("Récupération", `<section class="card">${adminBack}<p>${e(m)}</p><p><a href="/admin/billetterie/${e(req.params.id)}">Retour</a></p></section>`, null));
@@ -1732,10 +1733,54 @@ router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', re
     if (!v.success) return back('Kkiapay ne confirme pas cette transaction (inexistante, non réussie ou montant insuffisant).');
     const f = await finalizeOrder(order, tid);
     if (!f.ok) return back('Transaction déjà utilisée ou erreur.');
-    await logAdminAction('ticket_order_recovered', 'ticket_order', order.id, `[Par: ${req.adminSession.email}] commande ${order.order_code}, transaction ${tid}`);
+    await logAdminAction('ticket_order_recovered', 'ticket_order', order.id, `[Par: ${req.adminSession.email || req.adminSession.jti}] commande ${order.order_code}, transaction ${tid}`);
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
 
+  // --- AGENTS DE SCAN (création + révocation) ---
+  router.post('/admin/billetterie/:id(\\d+)/agents', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const name = String(req.body.name || '').trim().slice(0, 100);
+    if (!name) return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Nom requis.</p></section>`, null));
+    
+    let code, attempts = 0;
+    while (attempts < 10) {
+      code = genAgentCode();
+      const exists = await pool.query(`SELECT 1 FROM event_agents WHERE code = $1`, [code]);
+      if (!exists.rows.length) break;
+      attempts++;
+    }
+    if (attempts >= 10) {
+      return res.status(500).send(page("Erreur", `<section class="card">${adminBack}<p>Impossible de générer un code unique. Réessayez.</p></section>`, null));
+    }
+    
+    // ✅ CORRECTION : adminSession.jti au lieu de adminSession.adminId (qui n'existe pas)
+    await pool.query(
+      `INSERT INTO event_agents (event_id, name, code, created_by) VALUES ($1,$2,$3,$4)`,
+      [eventId, name, code, req.adminSession.jti || null]
+    );
+    await logAdminAction('scan_agent_created', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Agent "${name}" créé (${code})`);
+    
+    res.send(page("Agent créé", `<section class="card" style="max-width:500px;margin:40px auto;text-align:center;">
+      ${adminBack}
+      <h2>✅ Agent créé !</h2>
+      <p>Communiquez ce code à <strong>${e(name)}</strong> :</p>
+      <div style="font-size:40px; font-weight:900; font-family:monospace; color:#1e293b; background:#fef3c7; padding:20px; border-radius:12px; letter-spacing:6px; margin:20px 0;">${e(code)}</div>
+      <p style="font-size:13px;color:#b91c1c;"><strong>⚠️ Ce code ne sera plus jamais affiché.</strong> Notez-le immédiatement.</p>
+      <p><a href="/admin/billetterie/${eventId}" class="button">Retour à l'événement</a></p>
+    </section>`, null));
+  });
+
+  router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+    const eventId = parseInt(req.params.id, 10);
+    const agentId = parseInt(req.params.aid, 10);
+    await pool.query(
+      `UPDATE event_agents SET is_active = false, session_token_hash = NULL, session_expires_at = NULL WHERE id = $1 AND event_id = $2`,
+      [agentId, eventId]
+    );
+    await logAdminAction('scan_agent_revoked', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Agent ${agentId} révoqué`);
+    res.redirect(303, '/admin/billetterie/' + eventId);
+  });
   // ==========================================
   // ORGANISATEUR (lien secret, expire 48 h après l'événement)
   // ==========================================
@@ -1749,514 +1794,501 @@ router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', re
   }
 
   async function categoriesStats(eventId) {
-  const r = await pool.query(`
-    SELECT id, name, price, quantity_total, quantity_sold, color
-    FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id
-  `, [eventId]);
-  return r.rows;
-}
-
-async function salesByDay(eventId) {
-  const r = await pool.query(`
-    SELECT TO_CHAR(paid_at, 'YYYY-MM-DD') AS day, 
-           SUM(quantity)::int AS tickets, 
-           SUM(amount)::int AS revenue
-    FROM ticket_orders 
-    WHERE event_id = $1 AND status = 'paid'
-    GROUP BY day ORDER BY day
-  `, [eventId]);
-  return r.rows;
-}
-  async function organizerData(ev) {
-  const s = await eventStats(ev.id);
-  const ag = await pool.query(`SELECT admin_id, last_seen, ROW_NUMBER() OVER (ORDER BY first_seen, admin_id) AS n FROM scanner_agents WHERE event_id = $1 ORDER BY first_seen, admin_id`, [ev.id]);
-  const agents = ag.rows.map(a => ({ n: Number(a.n), online: (Date.now() - new Date(a.last_seen).getTime()) < AGENT_ONLINE_SECONDS * 1000 }));
-  const categories = await categoriesStats(ev.id);
-  const daily = await salesByDay(ev.id);
-
-  // Liste des invités (pour événements privés)
-  let guests = [];
-  if (ev.is_private) {
-    const gRes = await pool.query(`
-      SELECT o.id, o.buyer_name, o.buyer_phone, o.order_code, o.created_at,
-             (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_count,
-             (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id) AS total_tickets,
-             (SELECT MIN(used_at) FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_at
-      FROM ticket_orders o 
-      WHERE o.event_id = $1 AND o.order_type = 'invitation'
-      ORDER BY o.created_at DESC
-    `, [ev.id]);
-    guests = gRes.rows.map(g => ({
-      name: g.buyer_name,
-      phone: g.buyer_phone,
-      order_code: g.order_code,
-      invited_at: g.created_at,
-      entered: g.used_count > 0,
-      used_at: g.used_at
-    }));
+    const r = await pool.query(`
+      SELECT id, name, price, quantity_total, quantity_sold, color
+      FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id
+    `, [eventId]);
+    return r.rows;
   }
 
-  return { 
-    sold: s.sold, 
-    validated: s.validated, 
-    duplicates: s.duplicates, 
-    remaining: Math.max(s.sold - s.validated, 0), 
-    agents, categories, daily,
-    is_private: ev.is_private || false,
-    invitation_quota: ev.invitation_quota || 0,
-    guests
-  };
-}
+  async function salesByDay(eventId) {
+    const r = await pool.query(`
+      SELECT TO_CHAR(paid_at, 'YYYY-MM-DD') AS day, 
+             SUM(quantity)::int AS tickets, 
+             SUM(amount)::int AS revenue
+      FROM ticket_orders 
+      WHERE event_id = $1 AND status = 'paid'
+      GROUP BY day ORDER BY day
+    `, [eventId]);
+    return r.rows;
+  }
+
+  async function organizerData(ev) {
+    const s = await eventStats(ev.id);
+    const ag = await pool.query(`SELECT admin_id, last_seen, ROW_NUMBER() OVER (ORDER BY first_seen, admin_id) AS n FROM scanner_agents WHERE event_id = $1 ORDER BY first_seen, admin_id`, [ev.id]);
+    const agents = ag.rows.map(a => ({ n: Number(a.n), online: (Date.now() - new Date(a.last_seen).getTime()) < AGENT_ONLINE_SECONDS * 1000 }));
+    const categories = await categoriesStats(ev.id);
+    const daily = await salesByDay(ev.id);
+
+    let guests = [];
+    if (ev.is_private) {
+      // ✅ CORRECTION : ajout de la sous-requête is_revoked
+      const gRes = await pool.query(`
+        SELECT o.id, o.buyer_name, o.buyer_phone, o.order_code, o.created_at,
+               (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_count,
+               (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id) AS total_tickets,
+               (SELECT MIN(used_at) FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_at,
+               EXISTS(SELECT 1 FROM tickets t WHERE t.order_id = o.id AND t.is_revoked = true) AS is_revoked
+        FROM ticket_orders o 
+        WHERE o.event_id = $1 AND o.order_type = 'invitation'
+        ORDER BY o.created_at DESC
+      `, [ev.id]);
+      // ✅ CORRECTION : ajout de id et is_revoked au map
+      guests = gRes.rows.map(g => ({
+        id: g.id,
+        name: g.buyer_name,
+        phone: g.buyer_phone,
+        order_code: g.order_code,
+        invited_at: g.created_at,
+        entered: g.used_count > 0,
+        used_at: g.used_at,
+        is_revoked: g.is_revoked || false
+      }));
+    }
+
+    return { 
+      sold: s.sold, 
+      validated: s.validated, 
+      duplicates: s.duplicates, 
+      remaining: Math.max(s.sold - s.validated, 0), 
+      agents, categories, daily,
+      is_private: ev.is_private || false,
+      invitation_quota: ev.invitation_quota || 0,
+      guests
+    };
+  }
 
   router.get('/organisateur/:token', async (req, res) => {
-  noStore(res);
-  try {
-    const o = await loadOrganizerEvent(req.params.token);
-    if (o.code === 410) return res.status(410).send(msgPage('Lien expiré', '<p>Ce lien organisateur n\'est plus valide.</p>'));
-    if (!o.ev) return res.status(404).send(msgPage('Lien invalide', ''));
-    const ev = o.ev;
-    const d = await organizerData(ev);
-    const box = (id, label, val, color) => `<div class="card" style="text-align:center;"><div id="${id}" style="font-size:38px;font-weight:bold;color:${color};">${val}</div><div style="font-size:14px;">${label}</div></div>`;
-    
-    const catRows = d.categories.map(c => {
-      const sold = c.quantity_sold;
-      const total = c.quantity_total;
-      const remaining = Math.max(total - sold, 0);
-      const percent = total > 0 ? Math.round((sold / total) * 100) : 0;
-      return `
-        <div style="border:2px solid ${e(c.color)}; border-radius:10px; padding:12px; margin-bottom:10px;">
-          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
-            <strong>${e(c.name)}</strong>
-            <span>${sold}/${total} · ${remaining} restant(s)</span>
+    noStore(res);
+    try {
+      const o = await loadOrganizerEvent(req.params.token);
+      if (o.code === 410) return res.status(410).send(msgPage('Lien expiré', '<p>Ce lien organisateur n\'est plus valide.</p>'));
+      if (!o.ev) return res.status(404).send(msgPage('Lien invalide', ''));
+      const ev = o.ev;
+      const d = await organizerData(ev);
+      const box = (id, label, val, color) => `<div class="card" style="text-align:center;"><div id="${id}" style="font-size:38px;font-weight:bold;color:${color};">${val}</div><div style="font-size:14px;">${label}</div></div>`;
+      
+      const catRows = d.categories.map(c => {
+        const sold = c.quantity_sold;
+        const total = c.quantity_total;
+        const remaining = Math.max(total - sold, 0);
+        const percent = total > 0 ? Math.round((sold / total) * 100) : 0;
+        return `
+          <div style="border:2px solid ${e(c.color)}; border-radius:10px; padding:12px; margin-bottom:10px;">
+            <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+              <strong>${e(c.name)}</strong>
+              <span>${sold}/${total} · ${remaining} restant(s)</span>
+            </div>
+            <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden;">
+              <div style="width:${percent}%; height:100%; background:linear-gradient(90deg, #10b981, #059669);"></div>
+            </div>
           </div>
-          <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden;">
-            <div style="width:${percent}%; height:100%; background:linear-gradient(90deg, #10b981, #059669);"></div>
+        `;
+      }).join('') || '<p>Aucune catégorie définie.</p>';
+
+      // ✅ CORRECTION : ajout de la 5e colonne (Action) dans le rendu serveur
+      const guestRows = d.is_private ? d.guests.map(g => `
+        <tr style="border-bottom:1px solid #e2e8f0; ${g.entered ? 'background:#f0fdf4;' : ''}">
+          <td style="padding:10px;">${e(g.name)}</td>
+          <td style="padding:10px; font-family:monospace; font-size:13px;">${e(g.phone)}</td>
+          <td style="padding:10px;">${e(g.order_code)}</td>
+          <td style="padding:10px; font-weight:bold; color:${g.entered ? '#16a34a' : '#64748b'};">
+            ${g.entered ? '✅ Entré' : '⏳ Pas encore entré'}
+          </td>
+          <td style="padding:10px;">${g.entered ? '—' : '⏳'}</td>
+        </tr>
+      `).join('') : '';
+
+      const privateSection = d.is_private ? `
+        <div class="card" style="margin-top:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">🎟️ Invitations</h3>
+            <span style="font-size:20px; font-weight:bold; color:#8b5cf6;">
+              <span id="guestCount">${d.guests.length}</span> / ${d.invitation_quota}
+            </span>
+          </div>
+          <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden; margin-bottom:15px;">
+            <div id="guestProgress" style="width:${d.invitation_quota > 0 ? Math.round((d.guests.length / d.invitation_quota) * 100) : 0}%; height:100%; background:linear-gradient(90deg, #8b5cf6, #7c3aed); transition:width 0.5s;"></div>
+          </div>
+          <div style="overflow-x:auto; max-height:500px; overflow-y:auto;">
+            <table style="width:100%; font-size:13px; border-collapse:collapse;">
+              <thead>
+                <tr style="background:#f8fafc; position:sticky; top:0;">
+                  <th style="padding:10px; text-align:left;">Invité</th>
+                  <th style="padding:10px; text-align:left;">Téléphone</th>
+                  <th style="padding:10px; text-align:left;">Code</th>
+                  <th style="padding:10px; text-align:left;">Statut</th>
+                  <th style="padding:10px; text-align:left;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="guestList">
+                ${guestRows || '<tr><td colspan="5" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>'}
+              </tbody>
+            </table>
           </div>
         </div>
-      `;
-    }).join('') || '<p>Aucune catégorie définie.</p>';
+      ` : '';
 
-    // Section invitation pour événement privé
-    const guestRows = d.is_private ? d.guests.map(g => `
-      <tr style="border-bottom:1px solid #e2e8f0; ${g.entered ? 'background:#f0fdf4;' : ''}">
-        <td style="padding:10px;">${e(g.name)}</td>
-        <td style="padding:10px; font-family:monospace; font-size:13px;">${e(g.phone)}</td>
-        <td style="padding:10px;">${e(g.order_code)}</td>
-        <td style="padding:10px; font-weight:bold; color:${g.entered ? '#16a34a' : '#64748b'};">
-          ${g.entered ? '✅ Entré' : '⏳ Pas encore entré'}
-        </td>
-      </tr>
-    `).join('') : '';
-
-    const privateSection = d.is_private ? `
-      <div class="card" style="margin-top:12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-          <h3 style="margin:0;">🎟️ Invitations</h3>
-          <span style="font-size:20px; font-weight:bold; color:#8b5cf6;">
-            <span id="guestCount">${d.guests.length}</span> / ${d.invitation_quota}
-          </span>
+      res.send(page("Suivi de l'événement", `<section style="max-width:640px;margin:20px auto;">
+        <h1 style="font-size:22px;">📊 ${e(ev.name)} ${d.is_private ? '🔒' : ''}</h1>
+        <p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
+        
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          ${box('sold', d.is_private ? '🎟️ Invitations envoyées' : '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
+          ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
         </div>
-        <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden; margin-bottom:15px;">
-          <div id="guestProgress" style="width:${d.invitation_quota > 0 ? Math.round((d.guests.length / d.invitation_quota) * 100) : 0}%; height:100%; background:linear-gradient(90deg, #8b5cf6, #7c3aed); transition:width 0.5s;"></div>
+        
+        ${privateSection}
+        
+        ${!d.is_private ? `
+        <div class="card" style="margin-top:12px;">
+          <h3>🎟️ Détail par catégorie</h3>
+          ${catRows}
         </div>
-        <div style="overflow-x:auto; max-height:500px; overflow-y:auto;">
-          <table style="width:100%; font-size:13px; border-collapse:collapse;">
-            <thead>
-              <tr style="background:#f8fafc; position:sticky; top:0;">
-  <th style="padding:10px; text-align:left;">Invité</th>
-  <th style="padding:10px; text-align:left;">Téléphone</th>
-  <th style="padding:10px; text-align:left;">Code</th>
-  <th style="padding:10px; text-align:left;">Statut</th>
-  <th style="padding:10px; text-align:left;">Action</th>
-</tr>
-            </thead>
-            <tbody id="guestList">
-              ${guestRows || '<tr><td colspan="4" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>'}
-            </tbody>
-          </table>
+        ` : ''}
+        
+        <div class="card" style="margin-top:12px;">
+          <h3>📈 Évolution des ventes (par jour)</h3>
+          <canvas id="salesChart" style="max-height:280px;"></canvas>
         </div>
-      </div>
-    ` : '';
-
-    res.send(page("Suivi de l'événement", `<section style="max-width:640px;margin:20px auto;">
-      <h1 style="font-size:22px;">📊 ${e(ev.name)} ${d.is_private ? '🔒' : ''}</h1>
-      <p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
+        
+        <div class="card" style="margin-top:12px;"><strong>Agents de scan</strong><div id="agents"></div></div>
+        <p style="font-size:12px;color:#6b7280;">Mise à jour automatique toutes les 15 secondes.</p>
+      </section>
       
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        ${box('sold', d.is_private ? '🎟️ Invitations envoyées' : '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
-        ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
-      </div>
-      
-      ${privateSection}
-      
-      ${!d.is_private ? `
-      <div class="card" style="margin-top:12px;">
-        <h3>🎟️ Détail par catégorie</h3>
-        ${catRows}
-      </div>
-      ` : ''}
-      
-      <div class="card" style="margin-top:12px;">
-        <h3>📈 Évolution des ventes (par jour)</h3>
-        <canvas id="salesChart" style="max-height:280px;"></canvas>
-      </div>
-      
-      <div class="card" style="margin-top:12px;"><strong>Agents de scan</strong><div id="agents"></div></div>
-      <p style="font-size:12px;color:#6b7280;">Mise à jour automatique toutes les 15 secondes.</p>
-    </section>
-    
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <script>
-    (function(){
-      var url = ${JSON.stringify('/organisateur/' + req.params.token + '/data')};
-      var isPrivate = ${JSON.stringify(!!d.is_private)};
-      
-      // Graphique
-      var dailyData = ${JSON.stringify(d.daily)};
-      var labels = dailyData.map(function(d){ return d.day; });
-      var tickets = dailyData.map(function(d){ return d.tickets; });
-      var revenues = dailyData.map(function(d){ return d.revenue; });
-      
-      var chart = new Chart(document.getElementById('salesChart'), {
-        type: 'line',
-        data: {
-          labels: labels,
-          datasets: [
-            { label: isPrivate ? 'Invitations' : 'Billets vendus', data: tickets, borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true }
-          ]
-        },
-        options: {
-          responsive: true,
-          plugins: { legend: { position: 'bottom' } },
-          scales: { y: { beginAtZero: true } }
-        }
-      });
-      
-      function render(d) {
-        ['sold','validated','remaining','duplicates'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
-        var box = document.getElementById('agents'); box.textContent = '';
-        if (!d.agents.length) { box.textContent = 'Aucun agent.'; } 
-        else {
-          d.agents.forEach(function(a){ 
-            var p = document.createElement('div'); 
-            p.textContent = (a.online ? '🟢 ' : '⚪ ') + 'Agent ' + a.n + (a.online ? ' connecté' : ' hors ligne'); 
-            box.appendChild(p); 
-          });
+      <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+      <script>
+      (function(){
+        var url = ${JSON.stringify('/organisateur/' + req.params.token + '/data')};
+        var isPrivate = ${JSON.stringify(!!d.is_private)};
+        
+        var dailyData = ${JSON.stringify(d.daily)};
+        var labels = dailyData.map(function(d){ return d.day; });
+        var tickets = dailyData.map(function(d){ return d.tickets; });
+        var revenues = dailyData.map(function(d){ return d.revenue; });
+        
+        var chart = new Chart(document.getElementById('salesChart'), {
+          type: 'line',
+          data: {
+            labels: labels,
+            datasets: [
+              { label: isPrivate ? 'Invitations' : 'Billets vendus', data: tickets, borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', tension: 0.3, fill: true }
+            ]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend: { position: 'bottom' } },
+            scales: { y: { beginAtZero: true } }
+          }
+        });
+        
+        function render(d) {
+          ['sold','validated','remaining','duplicates'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
+          var box = document.getElementById('agents'); box.textContent = '';
+          if (!d.agents.length) { box.textContent = 'Aucun agent.'; } 
+          else {
+            d.agents.forEach(function(a){ 
+              var p = document.createElement('div'); 
+              p.textContent = (a.online ? '🟢 ' : '⚪ ') + 'Agent ' + a.n + (a.online ? ' connecté' : ' hors ligne'); 
+              box.appendChild(p); 
+            });
+          }
+          
+          if (isPrivate && d.guests) {
+            document.getElementById('guestCount').textContent = d.guests.length;
+            var pct = d.invitation_quota > 0 ? Math.round((d.guests.length / d.invitation_quota) * 100) : 0;
+            document.getElementById('guestProgress').style.width = pct + '%';
+            
+            var tbody = document.getElementById('guestList');
+            if (!d.guests.length) {
+              tbody.innerHTML = '<tr><td colspan="5" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>';
+            } else {
+              // ✅ CORRECTION : bouton conditionnel (3 états : entré / révoqué / à révoquer)
+              tbody.innerHTML = d.guests.map(function(g){
+                var revokeBtn;
+                if (g.entered) {
+                  revokeBtn = '<span style="color:#64748b; font-size:11px;">Déjà entré</span>';
+                } else if (g.is_revoked) {
+                  revokeBtn = '<span style="color:#ef4444; font-size:11px; font-weight:bold;">🚫 Révoqué</span>';
+                } else {
+                  revokeBtn = '<button onclick="revoquer(' + g.id + ', \\'' + g.name.replace(/'/g, '') + '\\')" style="background:#ef4444;color:white;border:none;padding:4px 8px;border-radius:6px;font-size:11px;cursor:pointer;">🚫 Révoquer</button>';
+                }
+                return '<tr style="border-bottom:1px solid #e2e8f0;' + (g.entered ? 'background:#f0fdf4;' : '') + '">' +
+                  '<td style="padding:10px;">' + g.name.replace(/[<>&]/g, '') + '</td>' +
+                  '<td style="padding:10px; font-family:monospace; font-size:13px;">' + g.phone + '</td>' +
+                  '<td style="padding:10px;">' + g.order_code + '</td>' +
+                  '<td style="padding:10px; font-weight:bold; color:' + (g.entered ? '#16a34a' : '#64748b') + ';">' +
+                    (g.entered ? '✅ Entré' : '⏳ Pas encore entré') + '</td>' +
+                  '<td style="padding:10px;">' + revokeBtn + '</td>' +
+                '</tr>';
+              }).join('');
+            }
+          }
         }
         
-        // Mise à jour liste invités
-        if (isPrivate && d.guests) {
-          document.getElementById('guestCount').textContent = d.guests.length;
-          var pct = d.invitation_quota > 0 ? Math.round((d.guests.length / d.invitation_quota) * 100) : 0;
-          document.getElementById('guestProgress').style.width = pct + '%';
-          
-          var tbody = document.getElementById('guestList');
-          if (!d.guests.length) {
-            tbody.innerHTML = '<tr><td colspan="4" style="padding:15px; text-align:center; color:#64748b;">Aucun invité pour le moment.</td></tr>';
-          } else {
-            tbody.innerHTML = d.guests.map(function(g){
-  var revokeBtn = g.entered ? '' : '<button onclick="revoquer(' + g.id + ', \'' + g.name.replace(/'/g, '') + '\')" style="background:#ef4444;color:white;border:none;padding:4px 8px;border-radius:6px;font-size:11px;cursor:pointer;">🚫 Révoquer</button>';
-  return '<tr style="border-bottom:1px solid #e2e8f0;' + (g.entered ? 'background:#f0fdf4;' : '') + '">' +
-    '<td style="padding:10px;">' + g.name.replace(/[<>&]/g, '') + '</td>' +
-    '<td style="padding:10px; font-family:monospace; font-size:13px;">' + g.phone + '</td>' +
-    '<td style="padding:10px;">' + g.order_code + '</td>' +
-    '<td style="padding:10px; font-weight:bold; color:' + (g.entered ? '#16a34a' : '#64748b') + ';">' +
-      (g.entered ? '✅ Entré' : '⏳ Pas encore entré') + '</td>' +
-    '<td style="padding:10px;">' + revokeBtn + '</td>' +
-  '</tr>';
-}).join('');
-          }
+        function load() { 
+          fetch(url, { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ 
+            if (!d.error) { 
+              render(d);
+              chart.data.labels = d.daily.map(function(x){ return x.day; });
+              chart.data.datasets[0].data = d.daily.map(function(x){ return x.tickets; });
+              chart.update();
+            }
+          }).catch(function(){}); 
         }
-      }
-      
-      function load() { 
-        fetch(url, { cache: 'no-store' }).then(function(r){ return r.json(); }).then(function(d){ 
-          if (!d.error) { 
-            render(d);
-            chart.data.labels = d.daily.map(function(x){ return x.day; });
-            chart.data.datasets[0].data = d.daily.map(function(x){ return x.tickets; });
-            chart.update();
+        window.revoquer = async function(guestId, name) {
+          if (!confirm('Révoquer l\\'invitation de ' + name + ' ? Cette personne ne pourra plus entrer le jour J.')) return;
+          try {
+            const res = await fetch('/organisateur/' + window.location.pathname.split('/').pop() + '/revoquer/' + guestId, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' }
+            });
+            const d = await res.json();
+            if (d.ok) {
+              location.reload();
+            } else {
+              alert('Erreur: ' + (d.error || 'inconnue'));
+            }
+          } catch (e) {
+            alert('Erreur réseau');
           }
-        }).catch(function(){}); 
-      }
-      window.revoquer = async function(guestId, name) {
-  if (!confirm('Révoquer l\'invitation de ' + name + ' ? Cette personne ne pourra plus entrer le jour J.')) return;
-  try {
-    const res = await fetch('/organisateur/' + window.location.pathname.split('/').pop() + '/revoquer/' + guestId, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' }
-    });
-    const d = await res.json();
-    if (d.ok) {
-      location.reload();
-    } else {
-      alert('Erreur: ' + (d.error || 'inconnue'));
+        };
+        render(${JSON.stringify(d)}); 
+        setInterval(load, 15000);
+      })();
+      </script>`, null));
+    } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
+  });
+
+  // ✅ NOUVELLE ROUTE : /organisateur/:token/data (polling temps réel)
+  router.get('/organisateur/:token/data', async (req, res) => {
+    noStore(res);
+    try {
+      const o = await loadOrganizerEvent(req.params.token);
+      if (!o.ev) return res.status(404).json({ error: 'Lien invalide' });
+      const d = await organizerData(o.ev);
+      res.json(d);
+    } catch (err) {
+      console.error('organizer data error:', err.message);
+      res.status(500).json({ error: 'Erreur technique' });
     }
-  } catch (e) {
-    alert('Erreur réseau');
-  }
-};
-      render(${JSON.stringify(d)}); 
-      setInterval(load, 15000);
-    })();
-    </script>`, null));
-  } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
-});
-  router.post('/admin/billetterie/:id(\\d+)/agents', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const name = String(req.body.name || '').trim().slice(0, 100);
-  if (!name) return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Nom requis.</p></section>`, null));
-  
-  // Générer un code unique (boucle max 10 tentatives)
-  let code, attempts = 0;
-  while (attempts < 10) {
-    code = genAgentCode();
-    const exists = await pool.query(`SELECT 1 FROM event_agents WHERE code = $1`, [code]);
-    if (!exists.rows.length) break;
-    attempts++;
-  }
-  
-  const r = await pool.query(
-    `INSERT INTO event_agents (event_id, name, code, created_by) VALUES ($1,$2,$3,$4) RETURNING id`,
-    [eventId, name, code, req.adminSession.adminId || null]
-  );
-  await logAdminAction('scan_agent_created', 'event', eventId, `[Par: ${req.adminSession.email}] Agent "${name}" créé (${code})`);
-  
-  // On affiche le code une seule fois
-  res.send(page("Agent créé", `<section class="card" style="max-width:500px;margin:40px auto;text-align:center;">
-    ${adminBack}
-    <h2>✅ Agent créé !</h2>
-    <p>Communiquez ce code à <strong>${e(name)}</strong> :</p>
-    <div style="font-size:40px; font-weight:900; font-family:monospace; color:#1e293b; background:#fef3c7; padding:20px; border-radius:12px; letter-spacing:6px; margin:20px 0;">${e(code)}</div>
-    <p style="font-size:13px;color:#b91c1c;"><strong>⚠️ Ce code ne sera plus jamais affiché.</strong> Notez-le immédiatement.</p>
-    <p><a href="/admin/billetterie/${eventId}" class="button">Retour à l'événement</a></p>
-  </section>`, null));
-});
+  });
 
+  // --- RÉVOCATION PAR L'ORGANISATEUR ---
   router.post('/organisateur/:token/revoquer/:orderId(\\d+)', async (req, res) => {
-  try {
-    const o = await loadOrganizerEvent(req.params.token);
-    if (!o.ev) return res.status(404).json({ ok: false, error: 'Lien invalide' });
-    
-    const orderId = parseInt(req.params.orderId, 10);
-    const eventId = o.ev.id;
-    
-    // Vérifier que la commande appartient bien à cet événement
-    const orderRes = await pool.query(`SELECT id FROM ticket_orders WHERE id = $1 AND event_id = $2`, [orderId, eventId]);
-    if (!orderRes.rows.length) return res.status(404).json({ ok: false, error: 'Commande introuvable' });
-    
-    // Révoquer tous les tickets de cette commande
-    await pool.query(
-      `UPDATE tickets SET is_revoked = true, revoked_at = NOW(), revoked_reason = 'Révoqué par l''organisateur' WHERE order_id = $1 AND event_id = $2`,
-      [orderId, eventId]
-    );
-    
-    await logAdminAction('ticket_revoked_organizer', 'ticket', orderId, `Révoqué depuis lien organisateur pour événement ${eventId}`);
-    res.json({ ok: true });
-  } catch (e) {
-    console.error('Erreur révocation:', e);
-    res.status(500).json({ ok: false, error: 'Erreur technique' });
-  }
-});
-
-router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
-  const eventId = parseInt(req.params.id, 10);
-  const agentId = parseInt(req.params.aid, 10);
-  await pool.query(
-    `UPDATE event_agents SET is_active = false, session_token_hash = NULL, session_expires_at = NULL WHERE id = $1 AND event_id = $2`,
-    [agentId, eventId]
-  );
-  await logAdminAction('scan_agent_revoked', 'event', eventId, `[Par: ${req.adminSession.email}] Agent ${agentId} révoqué`);
-  res.redirect(303, '/admin/billetterie/' + eventId);
-});
+    try {
+      const o = await loadOrganizerEvent(req.params.token);
+      if (!o.ev) return res.status(404).json({ ok: false, error: 'Lien invalide' });
+      
+      const orderId = parseInt(req.params.orderId, 10);
+      const eventId = o.ev.id;
+      
+      const orderRes = await pool.query(`SELECT id, buyer_name, buyer_phone FROM ticket_orders WHERE id = $1 AND event_id = $2`, [orderId, eventId]);
+      if (!orderRes.rows.length) return res.status(404).json({ ok: false, error: 'Commande introuvable' });
+      
+      await pool.query(
+        `UPDATE tickets SET is_revoked = true, revoked_at = NOW(), revoked_reason = 'Révoqué par l''organisateur' WHERE order_id = $1 AND event_id = $2`,
+        [orderId, eventId]
+      );
+      
+      // ✅ CORRECTION : log enrichi avec le nom et téléphone de l'invité
+      const info = orderRes.rows[0];
+      await logAdminAction('ticket_revoked_organizer', 'ticket', orderId, `Révoqué depuis lien organisateur · Événement ${eventId} · ${info.buyer_name || '?'} (${info.buyer_phone || '?'})`);
+      res.json({ ok: true });
+    } catch (e) {
+      console.error('Erreur révocation:', e);
+      res.status(500).json({ ok: false, error: 'Erreur technique' });
+    }
+  });
 
   // ==========================================
-// BLOC 6 : PAGE PUBLIQUE D'INVITATION
-// ==========================================
-router.get('/invitation/:token', async (req, res) => {
-  noStore(res);
-  try {
-    const token = String(req.params.token);
-    if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
-    
-    const r = await pool.query(
-      `SELECT * FROM events WHERE invitation_token = $1 AND is_private = true AND status IN ('published', 'closed')`,
-      [token]
-    );
-    const ev = r.rows[0];
-    if (!ev) return res.status(404).send(msgPage('Lien invalide', '<p>Ce lien d\'invitation n\'existe pas ou n\'est plus valide.</p>'));
+  // BLOC 6 : PAGE PUBLIQUE D'INVITATION
+  // ==========================================
+  router.get('/invitation/:token', async (req, res) => {
+    noStore(res);
+    try {
+      const token = String(req.params.token);
+      if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
+      
+      const r = await pool.query(
+        `SELECT * FROM events WHERE invitation_token = $1 AND is_private = true AND status IN ('published', 'closed')`,
+        [token]
+      );
+      const ev = r.rows[0];
+      if (!ev) return res.status(404).send(msgPage('Lien invalide', '<p>Ce lien d\'invitation n\'existe pas ou n\'est plus valide.</p>'));
 
-    const expTime = new Date(ev.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
-    if (Date.now() > expTime) {
-      return res.status(410).send(msgPage('Événement terminé', '<p>Cet événement est terminé.</p>'));
-    }
+      const expTime = new Date(ev.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+      if (Date.now() > expTime) {
+        return res.status(410).send(msgPage('Événement terminé', '<p>Cet événement est terminé.</p>'));
+      }
 
-    const countRes = await pool.query(
-      `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders 
-       WHERE event_id = $1 AND order_type = 'invitation'`,
-      [ev.id]
-    );
-    const totalInvited = countRes.rows[0].n;
-    const quota = ev.invitation_quota || 0;
-    const remaining = Math.max(quota - totalInvited, 0);
+      const countRes = await pool.query(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders 
+         WHERE event_id = $1 AND order_type = 'invitation'`,
+        [ev.id]
+      );
+      const totalInvited = countRes.rows[0].n;
+      const quota = ev.invitation_quota || 0;
+      const remaining = Math.max(quota - totalInvited, 0);
 
-    const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
+      const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
 
-    let form;
-    if (remaining <= 0) {
-      form = `<div style="background:#fef2f2; border:1px solid #fecaca; padding:20px; border-radius:12px; text-align:center;">
-        <p style="color:#991b1b; font-weight:bold; margin:0;">🚫 Toutes les invitations ont été distribuées</p>
-      </div>`;
-    } else {
-      form = `
-        <div style="background:#fef3c7; padding:12px; border-radius:8px; margin-bottom:15px; text-align:center;">
-          <p style="margin:0; font-size:14px; color:#92400e;">🎟️ <strong>${remaining}</strong> invitation(s) restante(s)</p>
+      let form;
+      if (remaining <= 0) {
+        form = `<div style="background:#fef2f2; border:1px solid #fecaca; padding:20px; border-radius:12px; text-align:center;">
+          <p style="color:#991b1b; font-weight:bold; margin:0;">🚫 Toutes les invitations ont été distribuées</p>
+        </div>`;
+      } else {
+        form = `
+          <div style="background:#fef3c7; padding:12px; border-radius:8px; margin-bottom:15px; text-align:center;">
+            <p style="margin:0; font-size:14px; color:#92400e;">🎟️ <strong>${remaining}</strong> invitation(s) restante(s)</p>
+          </div>
+          <form method="POST" action="/invitation/${token}/inscrire">
+            <label>Nom complet *</label>
+            <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont">
+            <label>Téléphone (pour recevoir votre QR code) *</label>
+            <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" autocomplete="tel">
+            <button class="button" type="submit" style="width:100%; margin-top:12px;">Recevoir mon invitation</button>
+          </form>
+        `;
+      }
+
+      res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
+        ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
+        <div style="text-align:center; margin-bottom:15px;">
+          <span style="background:#8b5cf6; color:white; padding:4px 12px; border-radius:20px; font-size:12px; font-weight:bold;">🔒 Sur invitation</span>
         </div>
-        <form method="POST" action="/invitation/${token}/inscrire">
-          <label>Nom complet *</label>
-          <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont">
-          <label>Téléphone (pour recevoir votre QR code) *</label>
-          <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" autocomplete="tel">
-          <button class="button" type="submit" style="width:100%; margin-top:12px;">Recevoir mon invitation</button>
-        </form>
-      `;
+        <h1 style="margin-top:0; text-align:center;">${e(ev.name)}</h1>
+        <p style="text-align:center;">📅 ${e(fmtDate(ev.event_date))}</p>
+        <p style="text-align:center;">📍 ${e(ev.venue)}</p>
+        ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
+        ${err}
+        ${form}
+      </section>`, null));
+    } catch (err) { 
+      console.error(err); 
+      res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); 
+    }
+  });
+
+  // --- INSCRIPTION INVITÉ ---
+  router.post('/invitation/:token/inscrire', async (req, res) => {
+    const back = (m) => res.redirect(303, `/invitation/${req.params.token}?err=${encodeURIComponent(m)}`);
+    if (!(await takeRateLimit('invite_' + clientIp(req), 10, 15 * 60 * 1000))) {
+      return back('Trop de tentatives. Réessayez dans quelques minutes.');
     }
 
-    res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
-      ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
-      <div style="text-align:center; margin-bottom:15px;">
-        <span style="background:#8b5cf6; color:white; padding:4px 12px; border-radius:20px; font-size:12px; font-weight:bold;">🔒 Sur invitation</span>
-      </div>
-      <h1 style="margin-top:0; text-align:center;">${e(ev.name)}</h1>
-      <p style="text-align:center;">📅 ${e(fmtDate(ev.event_date))}</p>
-      <p style="text-align:center;">📍 ${e(ev.venue)}</p>
-      ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
-      ${err}
-      ${form}
-    </section>`, null));
-  } catch (err) { 
-    console.error(err); 
-    res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); 
-  }
-});
+    const fullName = String(req.body.full_name || '').trim().slice(0, 150);
+    const phone = String(req.body.phone || '').replace(/[^\d]/g, '').slice(0, 20);
 
-// --- INSCRIPTION INVITÉ ---
-router.post('/invitation/:token/inscrire', async (req, res) => {
-  const back = (m) => res.redirect(303, `/invitation/${req.params.token}?err=${encodeURIComponent(m)}`);
-  if (!(await takeRateLimit('invite_' + clientIp(req), 10, 15 * 60 * 1000))) {
-    return back('Trop de tentatives. Réessayez dans quelques minutes.');
-  }
+    if (fullName.length < 2) return back('Veuillez entrer votre nom complet.');
+    if (!/^01[0-9]{8}$/.test(phone)) return back('Numéro de téléphone invalide (ex: 0196579102).');
 
-  const fullName = String(req.body.full_name || '').trim().slice(0, 150);
-  const phone = String(req.body.phone || '').replace(/[^\d]/g, '').slice(0, 20);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['invitation-' + req.params.token]);
 
-  if (fullName.length < 2) return back('Veuillez entrer votre nom complet.');
-  if (!/^01[0-9]{8}$/.test(phone)) return back('Numéro de téléphone invalide (ex: 0196579102).');
+      const evRes = await client.query(
+        `SELECT * FROM events WHERE invitation_token = $1 AND is_private = true AND status IN ('published', 'closed') FOR UPDATE`,
+        [req.params.token]
+      );
+      const ev = evRes.rows[0];
+      if (!ev) { await client.query('ROLLBACK'); return back('Lien invalide.'); }
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['invitation-' + req.params.token]);
+      const expTime = new Date(ev.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+      if (Date.now() > expTime) { await client.query('ROLLBACK'); return back('Événement terminé.'); }
 
-    const evRes = await client.query(
-      `SELECT * FROM events WHERE invitation_token = $1 AND is_private = true AND status IN ('published', 'closed') FOR UPDATE`,
-      [req.params.token]
-    );
-    const ev = evRes.rows[0];
-    if (!ev) { await client.query('ROLLBACK'); return back('Lien invalide.'); }
+      const existing = await client.query(
+        `SELECT id FROM ticket_orders 
+         WHERE event_id = $1 AND buyer_phone = $2 AND order_type = 'invitation' LIMIT 1`,
+        [ev.id, phone]
+      );
+      if (existing.rows.length) {
+        await client.query('ROLLBACK');
+        return back('Ce numéro est déjà enregistré pour cet événement. Si vous n\'avez pas reçu votre QR code, contactez l\'organisateur.');
+      }
 
-    const expTime = new Date(ev.event_date).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
-    if (Date.now() > expTime) { await client.query('ROLLBACK'); return back('Événement terminé.'); }
+      const countRes = await client.query(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
+        [ev.id]
+      );
+      if (countRes.rows[0].n >= (ev.invitation_quota || 0)) {
+        await client.query('ROLLBACK');
+        return back('Toutes les invitations ont été distribuées.');
+      }
 
-    const existing = await client.query(
-      `SELECT id FROM ticket_orders 
-       WHERE event_id = $1 AND buyer_phone = $2 AND order_type = 'invitation' LIMIT 1`,
-      [ev.id, phone]
-    );
-    if (existing.rows.length) {
-      await client.query('ROLLBACK');
-      return back('Ce numéro est déjà enregistré pour cet événement. Si vous n\'avez pas reçu votre QR code, contactez l\'organisateur.');
+      const orderCode = newCode(4);
+      const accessToken = newCode(24);
+      const orderRes = await client.query(
+        `INSERT INTO ticket_orders (order_code, event_id, buyer_name, buyer_email, buyer_phone, quantity, amount, status, access_token, paid_at, order_type)
+         VALUES ($1, $2, $3, $4, $5, 1, 0, 'paid', $6, NOW(), 'invitation')
+         RETURNING id`,
+        [orderCode, ev.id, fullName, '', phone, accessToken]
+      );
+
+      const ticketCode = 'TM-' + newCode(10);
+      await client.query(
+        `INSERT INTO tickets (order_id, event_id, ticket_code, category_id) VALUES ($1, $2, $3, NULL)`,
+        [orderRes.rows[0].id, ev.id, ticketCode]
+      );
+
+      await client.query('COMMIT');
+      res.redirect(303, `/invitation/succes/${accessToken}`);
+    } catch (err) {
+      try { await client.query('ROLLBACK'); } catch (_) {}
+      console.error('invitation error:', err);
+      back('Erreur technique, veuillez réessayer.');
+    } finally { client.release(); }
+  });
+
+  // --- PAGE SUCCÈS INVITATION (QR CODE) ---
+  router.get('/invitation/succes/:accessToken', async (req, res) => {
+    noStore(res);
+    try {
+      const token = String(req.params.accessToken);
+      if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
+
+      const r = await pool.query(
+        `SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue 
+         FROM ticket_orders o JOIN events ev ON ev.id = o.event_id 
+         WHERE o.access_token = $1 AND o.status = 'paid' AND o.order_type = 'invitation'`,
+        [token]
+      );
+      const o = r.rows[0];
+      if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune invitation trouvée pour ce lien.</p>'));
+
+      const t = await pool.query(`SELECT * FROM tickets WHERE order_id = $1 ORDER BY id`, [o.id]);
+      const items = [];
+      for (const tk of t.rows) {
+        const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+        items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${tk.status === 'used' ? 'opacity:.55;' : ''}">
+          <h3 style="margin:0 0 6px;">Votre invitation</h3>
+          <img src="${qr}" alt="QR code" width="240" height="240" style="max-width:100%;height:auto;">
+          <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
+          <p style="margin:0;font-weight:bold;color:${tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p>
+        </div>`);
+      }
+
+      res.send(page("Mon invitation", `<section style="max-width:420px;margin:20px auto;text-align:center;">
+        <h1 style="font-size:22px;">🎉 Inscription confirmée !</h1>
+        <p>Votre invitation pour <strong>${e(o.event_name)}</strong> est enregistrée.</p>
+        <p style="font-size:14px;color:#64748b;">📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)}</p>
+
+        <div style="background:#fef3c7;padding:12px;border-radius:8px;margin:15px 0;font-size:13px;text-align:left;">
+          ⚠️ <strong>Enregistrez cette page ou faites une capture d'écran.</strong> 
+          C'est votre seule preuve d'inscription. Le QR code n'est valable qu'une seule fois.
+        </div>
+
+        ${items.join('')}
+
+        <a href="/invitation/succes/${token}" class="button" style="margin-top:10px;">📥 Retrouver ma page</a>
+      </section>`, null));
+    } catch (err) { 
+      console.error(err); 
+      res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); 
     }
+  });
 
-    const countRes = await client.query(
-      `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
-      [ev.id]
-    );
-    if (countRes.rows[0].n >= (ev.invitation_quota || 0)) {
-      await client.query('ROLLBACK');
-      return back('Toutes les invitations ont été distribuées.');
-    }
-
-    const orderCode = newCode(4);
-    const accessToken = newCode(24);
-    const orderRes = await client.query(
-      `INSERT INTO ticket_orders (order_code, event_id, buyer_name, buyer_email, buyer_phone, quantity, amount, status, access_token, paid_at, order_type)
-       VALUES ($1, $2, $3, $4, $5, 1, 0, 'paid', $6, NOW(), 'invitation')
-       RETURNING id`,
-      [orderCode, ev.id, fullName, '', phone, accessToken]
-    );
-
-    const ticketCode = 'TM-' + newCode(10);
-    await client.query(
-      `INSERT INTO tickets (order_id, event_id, ticket_code, category_id) VALUES ($1, $2, $3, NULL)`,
-      [orderRes.rows[0].id, ev.id, ticketCode]
-    );
-
-    await client.query('COMMIT');
-    res.redirect(303, `/invitation/succes/${accessToken}`);
-  } catch (err) {
-    try { await client.query('ROLLBACK'); } catch (_) {}
-    console.error('invitation error:', err);
-    back('Erreur technique, veuillez réessayer.');
-  } finally { client.release(); }
-});
-
-// --- PAGE SUCCÈS INVITATION (QR CODE) ---
-router.get('/invitation/succes/:accessToken', async (req, res) => {
-  noStore(res);
-  try {
-    const token = String(req.params.accessToken);
-    if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
-
-    const r = await pool.query(
-      `SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue 
-       FROM ticket_orders o JOIN events ev ON ev.id = o.event_id 
-       WHERE o.access_token = $1 AND o.status = 'paid' AND o.order_type = 'invitation'`,
-      [token]
-    );
-    const o = r.rows[0];
-    if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune invitation trouvée pour ce lien.</p>'));
-
-    const t = await pool.query(`SELECT * FROM tickets WHERE order_id = $1 ORDER BY id`, [o.id]);
-    const items = [];
-    for (const tk of t.rows) {
-      const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
-      items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${tk.status === 'used' ? 'opacity:.55;' : ''}">
-        <h3 style="margin:0 0 6px;">Votre invitation</h3>
-        <img src="${qr}" alt="QR code" width="240" height="240" style="max-width:100%;height:auto;">
-        <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
-        <p style="margin:0;font-weight:bold;color:${tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p>
-      </div>`);
-    }
-
-    res.send(page("Mon invitation", `<section style="max-width:420px;margin:20px auto;text-align:center;">
-      <h1 style="font-size:22px;">🎉 Inscription confirmée !</h1>
-      <p>Votre invitation pour <strong>${e(o.event_name)}</strong> est enregistrée.</p>
-      <p style="font-size:14px;color:#64748b;">📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)}</p>
-
-      <div style="background:#fef3c7;padding:12px;border-radius:8px;margin:15px 0;font-size:13px;text-align:left;">
-        ⚠️ <strong>Enregistrez cette page ou faites une capture d'écran.</strong> 
-        C'est votre seule preuve d'inscription. Le QR code n'est valable qu'une seule fois.
-      </div>
-
-      ${items.join('')}
-
-      <a href="/invitation/succes/${token}" class="button" style="margin-top:10px;">📥 Retrouver ma page</a>
-    </section>`, null));
-  } catch (err) { 
-    console.error(err); 
-    res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); 
-  }
-});
   return router;
 };
