@@ -406,19 +406,90 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
       const items = [];
       let n = 0;
       for (const tk of t.rows) {
-        n++;
-        const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
-        items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${tk.status === 'used' ? 'opacity:.55;' : ''}">
-          <h3 style="margin:0 0 6px;">Billet ${n} / ${t.rows.length}</h3>
-          <img src="${qr}" alt="QR code du billet ${n}" width="240" height="240" style="max-width:100%;height:auto;">
-          <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
-          <p style="margin:0;font-weight:bold;color:${tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p></div>`);
-      }
+  n++;
+  const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+  const revoked = tk.is_revoked;
+  const used = tk.status === 'used';
+  
+  // Récupérer la catégorie si applicable
+  let categoryName = 'Standard';
+  if (tk.category_id) {
+    const catRes = await pool.query(`SELECT name FROM ticket_categories WHERE id = $1`, [tk.category_id]);
+    if (catRes.rows.length) categoryName = catRes.rows[0].name;
+  }
+  const typeAcces = o.order_type === 'invitation' ? 'Sur invitation' : categoryName;
+  
+  // Si un template est configuré, on utilise la version stylisée
+  if (ev.ticket_template_url) {
+    items.push(`
+      <div id="ticket-${n}" style="position:relative; width:100%; max-width:600px; margin:0 auto 16px; aspect-ratio:3/2; ${used || revoked ? 'opacity:0.55;' : ''}">
+        <img src="${e(evImg(ev.ticket_template_url, 1536))}" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">
+        
+        <!-- Case 1: Nom (top 16%, right 12%, width 22%, height 6%) -->
+        <div style="position:absolute; top:16.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; padding:0 4px; text-align:center; overflow:hidden;">
+          ${e(o.buyer_name)}
+        </div>
+        
+        <!-- Case 2: Code (top 30%, right 12%, width 22%, height 6%) -->
+        <div style="position:absolute; top:30.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:bold; font-family:monospace; color:#0f172a; overflow:hidden;">
+          ${e(tk.ticket_code)}
+        </div>
+        
+        <!-- Case 3: Type d'accès (top 45%, right 12%, width 22%, height 6%) -->
+        <div style="position:absolute; top:45%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; overflow:hidden;">
+          ${e(typeAcces)}
+        </div>
+        
+        <!-- Case 4: QR code (bottom right) -->
+        <div style="position:absolute; bottom:8%; right:12%; width:22%; aspect-ratio:1; display:flex; align-items:center; justify-content:center;">
+          <img src="${qr}" alt="QR" style="width:100%; height:100%; object-fit:contain;">
+        </div>
+        
+        ${revoked ? '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-15deg); background:#dc2626; color:white; padding:8px 20px; font-size:20px; font-weight:bold; border-radius:8px;">RÉVOQUÉ</div>' : ''}
+        ${used ? '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-15deg); background:#64748b; color:white; padding:8px 20px; font-size:20px; font-weight:bold; border-radius:8px;">DÉJÀ UTILISÉ</div>' : ''}
+      </div>
+      
+      <div style="text-align:center; margin-bottom:24px;">
+        <p style="margin:6px 0; font-family:monospace; font-size:12px; color:#64748b;">${e(tk.ticket_code)}</p>
+        <p style="margin:0; font-weight:bold; color:${revoked ? '#dc2626' : used ? '#b91c1c' : '#15803d'};">
+          ${revoked ? '❌ Révoqué' : used ? '❌ Déjà utilisé' : '✅ Valide'}
+        </p>
+        <button onclick="downloadTicket(${n})" style="margin-top:10px; padding:10px 20px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">📥 Télécharger mon billet</button>
+      </div>
+    `);
+  } else {
+    // Version HTML par défaut (sans template)
+    items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${used || revoked ? 'opacity:.55;' : ''}">
+      <h3 style="margin:0 0 6px;">Billet ${n} / ${t.rows.length}</h3>
+      <img src="${qr}" alt="QR code du billet ${n}" width="240" height="240" style="max-width:100%;height:auto;">
+      <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
+      <p style="margin:0;font-weight:bold;color:${revoked ? '#dc2626' : used ? '#b91c1c' : '#15803d'};">${revoked ? '❌ Révoqué' : used ? '❌ Déjà utilisé' : '✅ Valide'}</p></div>`);
+  }
+}
       res.send(page("Mes billets", `<section style="max-width:420px;margin:20px auto;">
         <h1 style="font-size:22px;">🎟️ ${e(o.event_name)}</h1>
         <p>📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)} · Commande ${e(o.order_code)}</p>
         <p style="background:#fef3c7;padding:10px;border-radius:8px;font-size:14px;">⚠️ <strong>Enregistrez ce lien</strong> (favoris, capture d'écran, message à vous-même). Il est votre seul accès aux billets. Ne le partagez pas : chaque QR code n'est valable qu'une seule fois.</p>
-        ${items.join('')}</section>`, null));
+     ${items.join('')}
+  </section>
+  
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script>
+    async function downloadTicket(n) {
+      const el = document.getElementById('ticket-' + n);
+      if (!el) { alert('Ticket introuvable'); return; }
+      try {
+        const canvas = await html2canvas(el, { scale: 2, backgroundColor: null, useCORS: true });
+        const link = document.createElement('a');
+        link.download = 'ticket-trouvemoi-' + n + '.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      } catch (e) {
+        alert('Erreur lors du téléchargement. Faites une capture d\'écran.');
+      }
+    }
+  </script>
+`, null));
     } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
   });
 
