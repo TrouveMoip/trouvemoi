@@ -399,7 +399,9 @@ router.post('/billetterie/:id(\\d+)/commander', async (req, res) => {
     try {
       const token = String(req.params.token);
       if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
-      const r = await pool.query(`SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue, ev.ticket_template_url FROM ticket_orders o JOIN events ev ON ev.id = o.event_id WHERE o.access_token = $1 AND o.status = 'paid'`, [token]);
+      const r = await pool.query(`SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue, ev.ticket_template_url 
+  FROM ticket_orders o JOIN events ev ON ev.id = o.event_id 
+  WHERE o.access_token = $1 AND o.status = 'paid'`, [token]);
       const o = r.rows[0];
       if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune commande payée pour ce lien.</p>'));
       const t = await pool.query(`SELECT * FROM tickets WHERE order_id = $1 ORDER BY id`, [o.id]);
