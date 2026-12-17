@@ -1346,38 +1346,9 @@ if (!directPayment) {
     );
     const promoId = result.rows[0].id;
 
-   
-
-    // 4. Appel SasPay
-    const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${process.env.SASPAY_SECRET_KEY}`,
-        "Content-Type": "application/json",
-        "Idempotency-Key": require('crypto').randomUUID()
-      },
-      body: JSON.stringify({
-        amount: String(amount), 
-        currency: "XOF",
-        country: "BJ",
-        description: "PROMO|" + promoId, // 👈 Le webhook va lire ça
-        customer: {
-          email: pro.contact_email || "client@trouvemoi.bj",
-          first_name: pro.full_name.split(' ')[0] || "Pro",
-          last_name: pro.full_name.split(' ')[1] || "TrouveMoi",
-        phone: "+229" + phone.replace(/\D/g, '')
-        },
-        network: network || "mtn_bj"
-      })
-    });
-
-    const data = await response.json();
-    
-    if (response.ok) {
-      return res.json({ ok: true });
-    } else {
-      return res.json({ ok: false, error: data.error?.message || "Erreur SasPay" });
-    }
+   // Si on arrive ici, c'est que le solde n'était pas suffisant
+// (le pro doit recharger son compte)
+return res.json({ ok: false, error: 'Solde insuffisant', need_recharge: true });
   } catch (e) {
     console.error("Erreur création promo:", e);
     return res.json({ ok: false, error: "Erreur serveur" });
