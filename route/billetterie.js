@@ -1496,6 +1496,24 @@ ${(await pool.query(`SELECT * FROM ticket_categories WHERE event_id = $1 ORDER B
     await logAdminAction('event_status', 'event', req.params.id, `[Par: ${req.adminSession.email || req.adminSession.jti}] statut → ${st}`);
     res.redirect(303, '/admin/billetterie/' + req.params.id);
   });
+  // --- ARCHIVER UN ÉVÉNEMENT ---
+router.post('/admin/billetterie/:id(\\d+)/archiver', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const evRes = await pool.query(`SELECT name, event_date FROM events WHERE id = $1`, [eventId]);
+  if (!evRes.rows.length) return res.redirect(303, '/admin/billetterie');
+  
+  await pool.query(`UPDATE events SET archived_at = NOW() WHERE id = $1`, [eventId]);
+  await logAdminAction('event_archived', 'event', eventId, `[Par: ${req.adminSession.email}] ${evRes.rows[0].name} archivé`);
+  res.redirect(303, '/admin/billetterie?filter=past');
+});
+
+// --- DÉSARCHIVER UN ÉVÉNEMENT ---
+router.post('/admin/billetterie/:id(\\d+)/desarchiver', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  await pool.query(`UPDATE events SET archived_at = NULL WHERE id = $1`, [eventId]);
+  await logAdminAction('event_unarchived', 'event', eventId, `[Par: ${req.adminSession.email}] désarchivé`);
+  res.redirect(303, '/admin/billetterie?filter=archives');
+});
 
   // --- TOGGLE VISIBLE PUBLIQUEMENT + MODE CONTACT ---
   router.post('/admin/billetterie/:id(\\d+)/visible-public', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
