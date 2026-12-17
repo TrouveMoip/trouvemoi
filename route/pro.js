@@ -1236,25 +1236,7 @@ function selectPromoNetwork(radio) {
     });
     if(btn) btn.innerText = "⏳ En attente de validation...";
   }
-} else if (data.need_recharge) {
-  Swal.fire({
-    icon: 'warning',
-    title: 'Fonds insuffisants',
-    html: 'Votre solde ne couvre pas le montant de la promotion.<br><br><strong>Rechargez votre compte</strong> ou payez directement par Mobile Money.',
-    showCancelButton: true,
-    confirmButtonText: '💰 Recharger mon solde',
-    cancelButtonText: '💳 Payer par Mobile Money',
-    confirmButtonColor: '#10b981',
-    cancelButtonColor: '#2563eb'
-  }).then((result) => {
-    if (result.isConfirmed) {
-      location.href = '/mon-espace-pro/solde';
-    } else if (result.dismiss === Swal.DismissReason.cancel) {
-      // Force le paiement direct SasPay
-      soumettrePromo(true);
-    }
-  });
-  if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
+
 } else {
   Swal.fire('Erreur', data.error || "Erreur inconnue", 'error');
   if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
