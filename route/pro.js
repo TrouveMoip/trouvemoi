@@ -1412,7 +1412,7 @@ router.get('/solde', async (req, res) => {
   const success = req.query.success === '1' ? req.query.amount : null;
   const error = req.query.error ? decodeURIComponent(req.query.error) : '';
   
-  const amounts = [1000, 2000, 5000, 10000, 20000, 50000];
+  const amounts = [600, 1500, 2000, 3000, 5000, 10000];
   const amountButtons = amounts.map(a => `
     <button type="button" onclick="recharger(${a})" style="padding:16px 20px; font-size:16px; font-weight:bold; border:2px solid #10b981; background:white; color:#10b981; border-radius:10px; cursor:pointer;">
       ${a.toLocaleString('fr-FR')} F
@@ -1437,7 +1437,7 @@ router.get('/solde', async (req, res) => {
           <div style="font-size:24px; font-weight:900; color:#8b5cf6;">${parrainage.toLocaleString('fr-FR')} F</div>
         </div>
         <div style="background:#f0fdf4; padding:15px; border-radius:12px; text-align:center; border:2px solid #10b981;">
-          <div style="font-size:11px; color:#065f46; text-transform:uppercase; font-weight:bold;">Total utilisable</div>
+          <div style="font-size:11px; color:#065f46; text-transform:uppercase; font-weight:bold;">Total utilisable</div> 
           <div style="font-size:26px; font-weight:900; color:#10b981;">${total.toLocaleString('fr-FR')} F</div>
         </div>
       </div>
