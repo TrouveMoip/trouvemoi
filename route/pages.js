@@ -1222,6 +1222,14 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 
   res.send(page("Paiement", `
     <section class="card" style="max-width: 500px; margin: 40px auto; text-align: center;">
+    <div style="background:#eff6ff; border:2px solid #3b82f6; padding:15px; border-radius:12px; margin-bottom:20px; text-align:center;">
+  <p style="margin:0; font-size:14px; color:#1e40af; font-weight:bold;">
+    🔑 Votre code de suivi : <span style="font-family:monospace; font-size:18px;">${escapeHtml(trackingCode)}</span>
+  </p>
+  <p style="margin:6px 0 0; font-size:12px; color:#3730a3;">
+    Notez-le précieusement. Si vous ne pouvez pas payer maintenant, vous pourrez reprendre plus tard à l'adresse : <strong>trouvemoi.bj/paiement/${escapeHtml(trackingCode)}</strong>
+  </p>
+  </div>
       <h1>💳 Finalisez votre inscription</h1>
       <p>Bonjour <strong>${escapeHtml(dossier.full_name)}</strong>,</p>
       <p style="margin-bottom: 20px;">Frais d'inscription : <strong>1500 FCFA</strong>.</p>
