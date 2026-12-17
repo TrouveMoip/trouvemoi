@@ -1036,25 +1036,29 @@ router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) 
       eventsWithStats.push({ ...ev, stats: s });
     }
     
-    const now = new Date();
-    const isPast = (ev) => new Date(ev.event_date) < now || ev.status === 'closed' || ev.status === 'cancelled';
-    const isLive = (ev) => ev.status === 'published' && new Date(ev.event_date) >= now;
-    const isDraft = (ev) => ev.status === 'draft';
-    
-    const filtered = eventsWithStats.filter(ev => {
-      if (filter === 'all') return true;
-      if (filter === 'draft') return isDraft(ev);
-      if (filter === 'published') return isLive(ev);
-      if (filter === 'past') return isPast(ev);
-      return true;
-    });
-    
-    const counts = {
-      all: eventsWithStats.length,
-      draft: eventsWithStats.filter(isDraft).length,
-      published: eventsWithStats.filter(isLive).length,
-      past: eventsWithStats.filter(isPast).length
-    };
+    // Filtres
+const now = new Date();
+const isArchived = (ev) => !!ev.archived_at;
+const isPast = (ev) => !ev.archived_at && (new Date(ev.event_date) < now || ev.status === 'closed' || ev.status === 'cancelled');
+const isLive = (ev) => !ev.archived_at && ev.status === 'published' && new Date(ev.event_date) >= now;
+const isDraft = (ev) => !ev.archived_at && ev.status === 'draft';
+
+const filtered = eventsWithStats.filter(ev => {
+  if (filter === 'all') return !ev.archived_at;
+  if (filter === 'draft') return isDraft(ev);
+  if (filter === 'published') return isLive(ev);
+  if (filter === 'past') return isPast(ev);
+  if (filter === 'archives') return isArchived(ev);
+  return true;
+});
+
+const counts = {
+  all: eventsWithStats.filter(ev => !ev.archived_at).length,
+  draft: eventsWithStats.filter(isDraft).length,
+  published: eventsWithStats.filter(isLive).length,
+  past: eventsWithStats.filter(isPast).length,
+  archives: eventsWithStats.filter(isArchived).length
+};
     
     const statusBadge = (ev) => {
       if (ev.status === 'cancelled') return '<span style="background:#dc2626;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🚫 Annulé</span>';
@@ -1103,9 +1107,14 @@ router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) 
             </div>
             
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e40af; color:white; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
-              ${canPublish ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="published"><button type="submit" style="padding:7px 14px; font-size:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Publier</button></form>` : ''}
-            </div>
+            <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e40af; color:white; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
+            ${canPublish ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="published"><button type="submit" style="padding:7px 14px; font-size:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Publier</button></form>` : ''}
+            ${ev.archived_at ? `
+           <form method="POST" action="/admin/billetterie/${ev.id}/desarchiver" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><button type="submit" style="padding:7px 14px; font-size:12px; background:#3b82f6; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">↩️ Désarchiver</button></form>
+           ` : (isPast(ev) ? `
+           <form method="POST" action="/admin/billetterie/${ev.id}/archiver" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><button type="submit" style="padding:7px 14px; font-size:12px; background:#64748b; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;" onclick="return confirm('Archiver cet événement ? Il disparaîtra de la liste principale mais restera dans les archives.');">📦 Archiver</button></form>
+           ` : '')}
+          </div>
           </div>
         </div>
       `;
@@ -1125,11 +1134,12 @@ router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) 
       </div>
       
       <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
-        ${tabBtn('all', '📋 Tous', counts.all)}
-        ${tabBtn('draft', '🟡 Brouillons', counts.draft)}
-        ${tabBtn('published', '🟢 En ligne', counts.published)}
-        ${tabBtn('past', '⚫ Passés', counts.past)}
-      </div>
+  ${tabBtn('all', '📋 Tous', counts.all)}
+  ${tabBtn('draft', '🟡 Brouillons', counts.draft)}
+  ${tabBtn('published', '🟢 En ligne', counts.published)}
+  ${tabBtn('past', '⚫ Passés', counts.past)}
+  ${tabBtn('archives', '📦 Archives', counts.archives)}
+</div>
       
       ${cards || `<div style="text-align:center; padding:40px 20px; background:#f8fafc; border-radius:12px;">
         <div style="font-size:40px; margin-bottom:10px;">🎟️</div>
