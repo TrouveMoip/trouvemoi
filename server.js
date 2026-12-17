@@ -2694,6 +2694,9 @@ await pool.query(`CREATE TABLE IF NOT EXISTS treasury_snapshots (
   created_by INTEGER REFERENCES admin_users(id),
   created_at TIMESTAMP DEFAULT NOW()
 )`);
+    // --- BLOC 9 : TEMPLATE TICKET ---
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS ticket_template_url TEXT`);
+console.log("✅ Colonne ticket_template_url prête");
 await pool.query(`CREATE INDEX IF NOT EXISTS idx_treasury_snapshots_created ON treasury_snapshots(created_at DESC)`);
 
 console.log("✅ Table treasury_snapshots prête");
