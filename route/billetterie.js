@@ -1124,6 +1124,7 @@ const counts = {
             <div style="display:flex; gap:12px; font-size:12px; color:#475569; margin-bottom:8px; flex-wrap:wrap;">
               <span>🎟️ <strong>${s.sold}/${ev.capacity}</strong></span>
               <span>✅ <strong>${s.validated}</strong></span>
+              <span>👁️ <strong>${ev.view_count || 0}</strong></span>
               ${!ev.is_private ? `<span>💰 <strong>${e(fmtMoney(s.revenue))}</strong></span>` : ''}
             </div>
             
