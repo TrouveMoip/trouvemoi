@@ -1988,9 +1988,11 @@ router.post('/admin/billetterie/:id(\\d+)/desarchiver', requireAdmin, requireSup
         <h1 style="font-size:22px;">📊 ${e(ev.name)} ${d.is_private ? '🔒' : ''}</h1>
         <p>📅 ${e(fmtDate(ev.event_date))} · 📍 ${e(ev.venue)}</p>
         
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          ${box('sold', d.is_private ? '🎟️ Invitations envoyées' : '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
-          ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+        ${box('views', '👁️ Vues', d.view_count, '#0ea5e9')}${box('sold', d.is_private ? '🎟️ Invitations envoyées' : '🎟️ Billets vendus', d.sold, '#1d4ed8')}${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px; margin-top:12px;">
+        ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}${box('duplicates', '❌ Tentatives en doublon', d.duplicates, '#dc2626')}
         </div>
         
         ${privateSection}
