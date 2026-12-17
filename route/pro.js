@@ -1155,22 +1155,7 @@ if (activePromo.rows.length > 0) {
 
          <div style="margin-top: 15px; margin-bottom: 15px;">
         </div>
-        <label class="fancy-label" style="margin-top:10px;">Réseau Mobile Money *</label>
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:10px; margin-bottom:20px;">
-          <label class="network-card" style="border:2px solid #f59e0b; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
-            <input type="radio" name="promo-network" value="mtn_bj" checked style="display:none;" onchange="selectPromoNetwork(this)">
-            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815394/logo_MTN.png" alt="MTN" style="height:25px;">
-          </label>
-          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
-            <input type="radio" name="promo-network" value="moov_bj" style="display:none;" onchange="selectPromoNetwork(this)">
-            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815456/moov_logo.png" alt="Moov" style="height:25px;">
-          </label>
-          <label class="network-card" style="border:2px solid #e2e8f0; border-radius:10px; padding:10px; text-align:center; cursor:pointer; background:#fff;">
-            <input type="radio" name="promo-network" value="celtiis_bj" style="display:none;" onchange="selectPromoNetwork(this)">
-            <img src="https://res.cloudinary.com/gxm35ndf/image/upload/v1796815332/celtis_logo.jpg" alt="Celtiis" style="height:25px;">
-          </label>
-        </div>
-
+        
         <div style="background:#f8fafc; padding:15px; border-radius:12px; text-align:center; border:1px solid #e2e8f0; margin-bottom:20px;">
           <p style="margin:0; color:#64748b; font-size:14px;">Total à payer pour la visibilité :</p>
           <div style="font-size:28px; font-weight:bold; color:#10b981;" id="total-promo-price">2 000 FCFA</div>
@@ -1204,13 +1189,10 @@ function selectPromoNetwork(radio) {
   const oldPrice = document.getElementById('promo-old-price').value;
   const newPrice = document.getElementById('promo-new-price').value;
   const duration = document.querySelector('input[name="promo-duration"]:checked').value;
-  const phone = document.getElementById('promo-phone').value.trim();
-  const network = document.querySelector('input[name="promo-network"]:checked').value;
   
   if(!title || !desc || !oldPrice || !newPrice) { Swal.fire('Erreur', 'Remplissez tous les champs obligatoires.', 'error'); return; }
   if(Number(newPrice) >= Number(oldPrice)) { Swal.fire('Erreur', 'Le prix promo doit être inférieur au prix normal.', 'error'); return; }
-  if(!phone || !/^01[0-9]{8}$/.test(phone)) { Swal.fire('Erreur', 'Numéro de téléphone invalide (ex: 0196579102).', 'error'); return; }
-
+  
   const btn = document.getElementById('btn-payer-promo');
   if(btn) { btn.innerText = "Création en cours..."; btn.disabled = true; }
 
@@ -1221,8 +1203,6 @@ function selectPromoNetwork(radio) {
     formData.append('oldPrice', oldPrice);
     formData.append('newPrice', newPrice);
     formData.append('duration', duration);
-    formData.append('network', network);
-    formData.append('phone', phone);
     formData.append('direct_payment', directPayment === true ? 'true' : 'false');
 
     if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
