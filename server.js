@@ -2743,6 +2743,17 @@ console.log("✅ Colonne paid_via prête");
     // ─────────────────────────────────────────────────────────────
 
     // ALTER events (toutes les colonnes)
+    // --- VUES DES ÉVÉNEMENTS ---
+await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS view_count INTEGER DEFAULT 0`);
+await pool.query(`CREATE TABLE IF NOT EXISTS event_views (
+  id SERIAL PRIMARY KEY,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  visitor_id VARCHAR(100) NOT NULL,
+  view_date DATE DEFAULT CURRENT_DATE,
+  viewed_at TIMESTAMP DEFAULT NOW()
+)`);
+await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_event_views_unique ON event_views(event_id, visitor_id, view_date)`);
+console.log("✅ Système de vues événements prêt");
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP`);
     console.log("✅ Colonne archived_at prête");
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
