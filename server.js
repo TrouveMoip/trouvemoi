@@ -780,8 +780,11 @@ async function requireAdmin(req, res, next) {
   } catch (error) {
     return res.status(503).send("Erreur");
   }
-  req.adminSession = session;
-  next();
+  // ✅ CORRECTION : injecter role et email si absents du token
+session.role = session.role || "super_admin";
+session.email = session.email || "admin@trouvemoi.bj";
+req.adminSession = session;
+next();
 }
 function verifyCsrf(req, res, next) {
   const csrf = req.adminSession?.csrf;
