@@ -1239,18 +1239,47 @@ async function soumettrePromo() {
     const data = await res.json();
     
     if(data.ok) {
-      Swal.fire({
-        icon: 'info',
-        title: 'Demande envoyée !',
-        text: "Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider la promotion.",
-        confirmButtonText: 'OK',
-        confirmButtonColor: '#10b981'
-      });
-      if(btn) btn.innerText = "⏳ En attente de validation...";
-    } else {
-      Swal.fire('Erreur', data.error || "Erreur inconnue", 'error');
-      if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
+  if (data.paid_via === 'wallet') {
+    Swal.fire({
+      icon: 'success',
+      title: 'Promotion lancée !',
+      text: 'Votre promotion a été payée depuis votre solde et est en attente de validation admin.',
+      confirmButtonText: 'OK',
+      confirmButtonColor: '#10b981'
+    }).then(() => location.href = '/mon-espace-pro');
+  } else {
+    Swal.fire({
+      icon: 'info',
+      title: 'Demande envoyée !',
+      text: "Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider la promotion.",
+      confirmButtonText: 'OK',
+      confirmButtonColor: '#10b981'
+    });
+    if(btn) btn.innerText = "⏳ En attente de validation...";
+  }
+} else if (data.need_recharge) {
+  Swal.fire({
+    icon: 'warning',
+    title: 'Fonds insuffisants',
+    html: 'Votre solde ne couvre pas le montant de la promotion.<br><br><strong>Rechargez votre compte</strong> ou payez directement par Mobile Money.',
+    showCancelButton: true,
+    confirmButtonText: '💰 Recharger mon solde',
+    cancelButtonText: '💳 Payer par Mobile Money',
+    confirmButtonColor: '#10b981',
+    cancelButtonColor: '#2563eb'
+  }).then((result) => {
+    if (result.isConfirmed) {
+      location.href = '/mon-espace-pro/solde';
+    } else if (result.dismiss === Swal.DismissReason.cancel) {
+      // Force le paiement direct SasPay
+      soumettrePromo(true);
     }
+  });
+  if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
+} else {
+  Swal.fire('Erreur', data.error || "Erreur inconnue", 'error');
+  if(btn) { btn.innerText = "💳 Payer et lancer la promo"; btn.disabled = false; }
+}
   } catch(e) {
     console.error("Erreur attrapée :", e);
     Swal.fire('Erreur réseau', 'Veuillez réessayer.', 'error');
