@@ -2040,7 +2040,7 @@ router.post('/admin/billetterie/:id(\\d+)/desarchiver', requireAdmin, requireSup
         });
         
         function render(d) {
-          ['sold','validated','remaining','duplicates'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
+          ['sold','validated','remaining','duplicates','views'].forEach(function(k){ document.getElementById(k).textContent = d[k]; });
           var box = document.getElementById('agents'); box.textContent = '';
           if (!d.agents.length) { box.textContent = 'Aucun agent.'; } 
           else {
