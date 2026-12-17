@@ -2740,6 +2740,8 @@ async function startServer() {
     // ─────────────────────────────────────────────────────────────
 
     // ALTER events (toutes les colonnes)
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP`);
+    console.log("✅ Colonne archived_at prête");
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_public_visible BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP`);
