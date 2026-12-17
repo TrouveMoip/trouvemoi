@@ -66,7 +66,7 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
         
         <div style="background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #f59e0b; padding:16px; border-radius:8px; margin-bottom:24px; text-align:center;">
           <p style="margin:0; color:#92400e; font-size:15px; font-weight:600;">💳 Frais d'inscription : <span style="font-size:18px; font-weight:800;">1500 FCFA</span></p>
-          <p style="margin:4px 0 0 0; color:#92400e; font-size:13px;">Ce montant devra être réglé à la fin du formulaire afin de procéder à l’activation de votre profil.</p>
+          <p style="margin:4px 0 0 0; color:#92400e; font-size:13px;">Ce montant devra être réglé à la fin du formulaire afin de procéder à l’activation de votre profil.Assurez-vous d'avoir les fonds suffisants sur votre solde avant de démarrer votre Inscription.</p>
         </div>
 
         <div class="step-indicator">
