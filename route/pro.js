@@ -1270,13 +1270,83 @@ router.post("/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }
   // Récupération des données (formData)
  const { title, desc, oldPrice, newPrice, duration, network, phone } = req.body;
   const files = req.files || {};
-
+const directPayment = String(req.body.direct_payment) === 'true';
   try {
     // 1. Upload des photos sur Cloudinary
     let p1 = null, p2 = null, p3 = null;
     if (files.photo_1) p1 = await uploadToCloudinary(files.photo_1[0].buffer, "trouvemoi/promos", `promo_${Date.now()}_1`);
     if (files.photo_2) p2 = await uploadToCloudinary(files.photo_2[0].buffer, "trouvemoi/promos", `promo_${Date.now()}_2`);
     if (files.photo_3) p3 = await uploadToCloudinary(files.photo_3[0].buffer, "trouvemoi/promos", `promo_${Date.now()}_3`);
+
+     // 3. Calcul du prix selon la durée
+    let amount = 2000;
+    if (duration == "7") amount = 3000;
+    if (duration == "15") amount = 5000;
+    if (duration == "30") amount = 8000;
+
+    // 💰 Vérification du solde du pro (sauf si paiement direct demandé)
+if (!directPayment) {
+  const totalBal = Number(pro.recharge_balance || 0) + Number(pro.referral_balance || 0);
+  
+  if (totalBal >= amount) {
+    // Le pro a assez de solde → on débite directement
+    const client2 = await pool.connect();
+    try {
+      await client2.query('BEGIN');
+      await client2.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['promo-debit-' + pro.id]);
+      
+      const cur = await client2.query(
+        `SELECT recharge_balance, referral_balance FROM professional_applications WHERE id = $1 FOR UPDATE`,
+        [pro.id]
+      );
+      const curRef = Number(cur.rows[0].referral_balance || 0);
+      const curRec = Number(cur.rows[0].recharge_balance || 0);
+      
+      if (curRef + curRec < amount) {
+        await client2.query('ROLLBACK');
+        return res.json({ ok: false, error: 'Solde insuffisant', need_recharge: true });
+      }
+      
+      // Débiter parrainage d'abord, puis rechargé
+      const fromRef = Math.min(curRef, amount);
+      const fromRec = amount - fromRef;
+      
+      await client2.query(
+        `UPDATE professional_applications SET referral_balance = referral_balance - $1, recharge_balance = recharge_balance - $2 WHERE id = $3`,
+        [fromRef, fromRec, pro.id]
+      );
+      
+      // Créer la promo en statut pending_admin (déjà payée)
+      const result2 = await client2.query(
+        `INSERT INTO promotions (pro_id, title, description, old_price, promo_price, duration_days, photo_1, photo_2, photo_3, status, paid_via)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_admin', 'wallet') RETURNING id`,
+        [pro.id, title, desc, oldPrice, newPrice, duration, p1?.secure_url || null, p2?.secure_url || null, p3?.secure_url || null]
+      );
+      
+      await client2.query(
+        `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
+         VALUES ($1, 'debit', $2, $3, $4, $5, $6)`,
+        [pro.id, amount, curRec - fromRec, curRef - fromRef, `Paiement promotion "${title}"`, 'promo-' + result2.rows[0].id]
+      );
+      
+      await client2.query('COMMIT');
+      await logAdminAction('promo_paid_via_wallet', 'promo', result2.rows[0].id, `[Pro #${pro.id}] Promo "${title}" payée via solde (${amount} FCFA)`);
+      
+      return res.json({ ok: true, paid_via: 'wallet', promo_id: result2.rows[0].id });
+    } catch (e) {
+      await client2.query('ROLLBACK').catch(() => {});
+      console.error('Erreur débit promo solde:', e);
+      return res.json({ ok: false, error: 'Erreur technique' });
+    } finally {
+      client2.release();
+    }
+  }
+  // Si solde insuffisant → on continue vers SasPay ? Non, on demande au pro
+  if (totalBal < amount && totalBal > 0) {
+    // Il a un peu de solde mais pas assez → on demande ce qu'il veut faire
+    return res.json({ ok: false, error: 'Solde insuffisant', need_recharge: true, solde_actuel: totalBal, montant_requis: amount });
+  }
+}
 
     // 2. Enregistrement en BDD
     const result = await pool.query(
@@ -1286,11 +1356,7 @@ router.post("/promotions/creer", upload.fields([{ name: "photo_1", maxCount: 1 }
     );
     const promoId = result.rows[0].id;
 
-    // 3. Calcul du prix selon la durée
-    let amount = 2000;
-    if (duration == "7") amount = 3000;
-    if (duration == "15") amount = 5000;
-    if (duration == "30") amount = 8000;
+   
 
     // 4. Appel SasPay
     const response = await fetch("https://api.saspay.me/api/v1/payments/softpay/", {
