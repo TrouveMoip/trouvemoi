@@ -1200,7 +1200,7 @@ function selectPromoNetwork(radio) {
   }
 }
 
-async function soumettrePromo() {
+  async function soumettrePromo(directPayment) {
   const title = document.getElementById('promo-title').value;
   const desc = document.getElementById('promo-desc').value;
   const oldPrice = document.getElementById('promo-old-price').value;
@@ -1225,6 +1225,7 @@ async function soumettrePromo() {
     formData.append('duration', duration);
     formData.append('network', network);
     formData.append('phone', phone);
+    formData.append('direct_payment', directPayment === true ? 'true' : 'false');
 
     if(document.getElementById('promo-photo-1').files[0]) formData.append('photo_1', document.getElementById('promo-photo-1').files[0]);
     if(document.getElementById('promo-photo-2').files[0]) formData.append('photo_2', document.getElementById('promo-photo-2').files[0]);
