@@ -1908,8 +1908,8 @@ router.post('/admin/billetterie/:id(\\d+)/desarchiver', requireAdmin, requireSup
       agents, categories, daily,
       is_private: ev.is_private || false,
       invitation_quota: ev.invitation_quota || 0,
-      guests
-      view_count: ev.view_count || 0,
+      guests,
+      view_count: ev.view_count || 0
     };
   }
 
