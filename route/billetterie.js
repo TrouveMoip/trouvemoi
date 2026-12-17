@@ -1310,7 +1310,21 @@ ${(await pool.query(`SELECT * FROM event_agents WHERE event_id = $1 AND is_activ
     <a href="/admin/billetterie/${ev.id}/remboursements.csv" class="button" style="background:#dc2626; margin-top:10px;">📥 Télécharger le CSV des remboursements</a>
   </div>
 `}
-      <h3>⏰ Heure d'ouverture des scans (Time-Lock)</h3>
+<h3>🎨 Modèle de ticket (optionnel)</h3>
+<div style="background:#faf5ff; padding:15px; border-radius:8px; margin-bottom:15px; border-left:4px solid #8b5cf6;">
+  ${ev.ticket_template_url ? `
+    <p style="font-size:13px; margin-bottom:8px;">Modèle actuel :</p>
+    <img src="${e(ev.ticket_template_url)}" alt="Modèle" style="width:100%; max-width:400px; border-radius:8px; margin-bottom:10px;">
+  ` : '<p style="font-size:13px; color:#64748b; margin-bottom:8px;">Aucun modèle configuré. Le ticket utilisera le format HTML par défaut.</p>'}
+  
+  <form method="POST" action="/admin/billetterie/${ev.id}/template" enctype="multipart/form-data">
+    <input type="hidden" name="csrfToken" value="${e(csrf)}">
+    <label style="font-size:13px; font-weight:bold;">Uploader un nouveau modèle (1536×1024 paysage, PNG/JPG)</label>
+    <input name="template" type="file" accept="image/jpeg,image/png,image/webp" required style="width:100%; padding:10px; border:2px dashed #cbd5e1; border-radius:8px; background:white; margin:8px 0;">
+    <button type="submit" class="button" style="background:#8b5cf6;">📤 Uploader le modèle</button>
+  </form>
+</div>
+<h3>⏰ Heure d'ouverture des scans (Time-Lock)</h3>
 <form method="POST" action="/admin/billetterie/${ev.id}/scan-opens-at" style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:15px;">
   <input type="hidden" name="csrfToken" value="${e(csrf)}">
   <label>Les scans sont autorisés à partir de :</label>
