@@ -99,7 +99,32 @@ const router = express.Router();
 `, [req.params.id]);
     const ev = r.rows[0];
     if (!ev) return res.status(404).send(msgPage('Événement introuvable', '<p>Cet événement n\'existe pas ou n\'est plus en vente.</p>'));
-
+     // 📊 Compter la vue (1 vue par visiteur par jour)
+try {
+  const visitorId = (() => {
+    // Récupérer ou créer un visitor_id
+    const cookieHeader = req.headers.cookie || '';
+    const match = cookieHeader.match(/tm_visitor_id=([^;]+)/);
+    if (match) return match[1];
+    return 'anon_' + crypto.randomBytes(8).toString('hex');
+  })();
+  
+  // Vérifier si ce visiteur n'a pas déjà vu cet événement aujourd'hui
+  const existing = await pool.query(
+    `SELECT 1 FROM event_views WHERE event_id = $1 AND visitor_id = $2 AND view_date = CURRENT_DATE`,
+    [ev.id, visitorId]
+  );
+  
+  if (!existing.rows.length) {
+    await pool.query(
+      `INSERT INTO event_views (event_id, visitor_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      [ev.id, visitorId]
+    );
+    await pool.query(`UPDATE events SET view_count = COALESCE(view_count, 0) + 1 WHERE id = $1`, [ev.id]);
+  }
+} catch (e) {
+  console.error('Erreur tracking vue:', e.message);
+}
     const cats = await pool.query(
       `SELECT id, name, price, quantity_total, quantity_sold, color, description
        FROM ticket_categories WHERE event_id = $1 ORDER BY display_order, id`, [ev.id]
