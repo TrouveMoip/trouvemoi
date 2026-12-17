@@ -1642,12 +1642,24 @@ router.get('/solde', async (req, res) => {
       ` : ''}
       
       <div style="background:#f8fafc; padding:20px; border-radius:12px; margin-bottom:20px;">
-        <h3 style="margin-top:0;">💳 Recharger mon compte</h3>
-        <p style="font-size:13px; color:#64748b; margin-bottom:15px;">Choisissez un montant, puis votre méthode de paiement (SasPay ou Kkiapay).</p>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px;">
-          ${amountButtons}
-        </div>
-      </div>
+  <h3 style="margin-top:0;">💳 Recharger mon compte</h3>
+  <p style="font-size:13px; color:#64748b; margin-bottom:15px;">Choisissez un montant ou entrez le vôtre.</p>
+  
+  <!-- Boutons montants fixes -->
+  <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:20px;">
+    ${amountButtons}
+  </div>
+  
+  <!-- Montant libre -->
+  <div style="background:white; padding:15px; border-radius:10px; border:1px solid #e2e8f0;">
+    <label style="display:block; font-weight:bold; margin-bottom:8px; font-size:14px;">Ou entrez un montant libre :</label>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+      <input type="number" id="customAmount" placeholder="Ex: 800" min="100" max="100000" style="flex:1; min-width:150px; padding:12px; border-radius:8px; border:1px solid #cbd5e1; font-size:16px;">
+      <button type="button" onclick="choisirMontantLibre()" style="padding:12px 24px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">💳 Recharger</button>
+    </div>
+    <p style="font-size:11px; color:#64748b; margin:8px 0 0;">Minimum : 100 FCFA · Maximum : 100 000 FCFA</p>
+  </div>
+</div>
       
       <!-- MODALE DE CHOIX DE MÉTHODE -->
       <div id="methodModal" style="display:none; position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.6); z-index:9999; align-items:center; justify-content:center;">
