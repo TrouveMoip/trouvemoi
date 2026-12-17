@@ -1587,6 +1587,20 @@ router.get('/admin/billetterie/:id(\\d+)/participants.csv', requireAdmin, requir
   res.redirect(303, '/admin/billetterie/' + req.params.id);
 });
   
+  router.post('/admin/billetterie/:id(\\d+)/template', requireAdmin, requireSuperAdmin, upload.single('template'), verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  if (!req.file) return res.redirect(303, '/admin/billetterie/' + eventId);
+  
+  try {
+    const uploaded = await uploadToCloudinary(req.file.buffer, 'trouvemoi/templates', `template_${eventId}_${Date.now()}`, false);
+    await pool.query(`UPDATE events SET ticket_template_url = $1 WHERE id = $2`, [uploaded.secure_url, eventId]);
+    await logAdminAction('ticket_template_uploaded', 'event', eventId, `[Par: ${req.adminSession.email}]`);
+  } catch (e) {
+    console.error('Erreur upload template:', e);
+  }
+  res.redirect(303, '/admin/billetterie/' + eventId);
+});
+  
 // GESTION DES CATÉGORIES DE TICKETS
 router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
