@@ -2568,6 +2568,9 @@ async function startServer() {
       end_date TIMESTAMP, 
       created_at TIMESTAMP DEFAULT NOW()
     )`);
+    // --- PROMO VIA SOLDE ---
+await pool.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS paid_via VARCHAR(20) DEFAULT 'mobile_money'`);
+console.log("✅ Colonne paid_via prête");
 
     // global_donations
     await pool.query(`CREATE TABLE IF NOT EXISTS global_donations (
