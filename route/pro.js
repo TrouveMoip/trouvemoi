@@ -1723,6 +1723,22 @@ router.get('/solde', async (req, res) => {
         document.getElementById('methodModal').style.display = 'flex';
         document.getElementById('saspayForm').style.display = 'none';
       }
+
+      function choisirMontantLibre() {
+  const input = document.getElementById('customAmount');
+  const amount = parseInt(input.value, 10);
+  
+  if (!amount || amount < 100) {
+    Swal.fire('Erreur', 'Le montant minimum est de 100 FCFA.', 'error');
+    return;
+  }
+  if (amount > 100000) {
+    Swal.fire('Erreur', 'Le montant maximum est de 100 000 FCFA.', 'error');
+    return;
+  }
+  
+  choisirMontant(amount);
+}
       
       function fermerModale() {
         document.getElementById('methodModal').style.display = 'none';
