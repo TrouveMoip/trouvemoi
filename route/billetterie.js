@@ -117,16 +117,16 @@ const router = express.Router();
       }
 
       // ✅ Créer les billets avec valid_until incluant la grâce
-      for (let i = 0; i < order.quantity; i++) {
-        await client.query(
-          `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
-           SELECT $1, $2, $3, $4, $5,
-                  CASE WHEN $5 IS NOT NULL THEN (
-                    SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
-                    FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $5
-                  ) ELSE NULL END`,
-          [order.id, order.event_id, 'TM-' + newCode(10), order.category_id || null, order.day_id || null]);
-      }
+for (let i = 0; i < order.quantity; i++) {
+  await client.query(
+    `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
+     SELECT $1, $2, $3, $4, $5::integer,
+            CASE WHEN $5::integer IS NOT NULL THEN (
+              SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+              FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $5::integer
+            ) ELSE NULL END`,
+    [order.id, order.event_id, 'TM-' + newCode(10), order.category_id || null, order.day_id || null]);
+}
 
       await client.query('COMMIT');
       return { ok: true };
