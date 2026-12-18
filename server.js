@@ -2543,43 +2543,7 @@ async function startServer() {
 
     // events (référencée par ticket_categories, ticket_orders, tickets, scan_logs, event_agents)
     await pool.query(`CREATE TABLE IF NOT EXISTS events (id SERIAL PRIMARY KEY, image_url TEXT, name VARCHAR(150) NOT NULL, description TEXT, venue VARCHAR(150) NOT NULL, event_date TIMESTAMPTZ NOT NULL, ticket_price INTEGER NOT NULL, capacity INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'draft', organizer_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
-    -- Table des jours
-CREATE TABLE IF NOT EXISTS event_days (
-  id SERIAL PRIMARY KEY,
-  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  day_date DATE NOT NULL,
-  name VARCHAR(100),
-  created_at TIMESTAMPTZ DEFAULT NOW(),
-  UNIQUE(event_id, day_date)
-);
 
--- Colonnes multi-jours
-ALTER TABLE ticket_categories ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id);
-ALTER TABLE tickets ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id);
-ALTER TABLE tickets ADD COLUMN IF NOT EXISTS valid_until TIMESTAMPTZ;
-ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id);
-ALTER TABLE scan_logs ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id);
-
--- Table des entrées par jour
-CREATE TABLE IF NOT EXISTS ticket_entries (
-  id BIGSERIAL PRIMARY KEY,
-  ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  day_id INTEGER NOT NULL REFERENCES event_days(id) ON DELETE CASCADE,
-  entry_date DATE NOT NULL,
-  scanned_at TIMESTAMPTZ DEFAULT NOW(),
-  agent_code VARCHAR(20),
-  UNIQUE(ticket_id, entry_date)
-);
-
--- Slugs personnalisés
-ALTER TABLE events ADD COLUMN IF NOT EXISTS organizer_slug VARCHAR(64);
-ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_slug VARCHAR(64);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_events_organizer_slug ON events(organizer_slug) WHERE organizer_slug IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_events_invitation_slug ON events(invitation_slug) WHERE invitation_slug IS NOT NULL;
-
--- Migration : 1 event_day pour chaque événement existant
--- (boucle dans le code JS de startServer)
     // subscription_payments (FK → professional_applications)
     await pool.query(`CREATE TABLE IF NOT EXISTS subscription_payments (
       id SERIAL PRIMARY KEY, 
