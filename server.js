@@ -2528,8 +2528,10 @@ async function startServer() {
       await pool.query(`INSERT INTO professions (name, category) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING`, [m.name, m.cat]);
     }
 
+    // ═══════════════════════════════════════════════════════════════
     // PHASE A — TABLES INDÉPENDANTES (créées en premier)
-    
+    // ═══════════════════════════════════════════════════════════════
+
     // admin_users (référencée par plusieurs FK plus bas)
     await pool.query(`CREATE TABLE IF NOT EXISTS admin_users (
       id SERIAL PRIMARY KEY,
@@ -2541,7 +2543,7 @@ async function startServer() {
       last_login TIMESTAMP
     )`);
 
-    // events (référencée par ticket_categories, ticket_orders, tickets, scan_logs, event_agents)
+    // events (référencée par ticket_categories, ticket_orders, tickets, scan_logs, event_agents, event_days)
     await pool.query(`CREATE TABLE IF NOT EXISTS events (id SERIAL PRIMARY KEY, image_url TEXT, name VARCHAR(150) NOT NULL, description TEXT, venue VARCHAR(150) NOT NULL, event_date TIMESTAMPTZ NOT NULL, ticket_price INTEGER NOT NULL, capacity INTEGER NOT NULL, status VARCHAR(20) NOT NULL DEFAULT 'draft', organizer_token VARCHAR(64) UNIQUE NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())`);
 
     // subscription_payments (FK → professional_applications)
@@ -2569,8 +2571,8 @@ async function startServer() {
       created_at TIMESTAMP DEFAULT NOW()
     )`);
     // --- PROMO VIA SOLDE ---
-await pool.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS paid_via VARCHAR(20) DEFAULT 'mobile_money'`);
-console.log("✅ Colonne paid_via prête");
+    await pool.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS paid_via VARCHAR(20) DEFAULT 'mobile_money'`);
+    console.log("✅ Colonne paid_via prête");
 
     // global_donations
     await pool.query(`CREATE TABLE IF NOT EXISTS global_donations (
@@ -2673,9 +2675,21 @@ console.log("✅ Colonne paid_via prête");
     // used_transactions
     await pool.query(`CREATE TABLE IF NOT EXISTS used_transactions (transaction_id VARCHAR(255) PRIMARY KEY, purpose VARCHAR(30) NOT NULL, ref_id INTEGER, created_at TIMESTAMPTZ DEFAULT NOW())`);
 
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     // PHASE B — TABLES BILLETTERIE (dans l'ordre des dépendances)
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
+
+    // 🆕 MULTI-JOURS : event_days (FK → events)
+    await pool.query(`CREATE TABLE IF NOT EXISTS event_days (
+      id SERIAL PRIMARY KEY,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      day_date DATE NOT NULL,
+      name VARCHAR(100),
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE(event_id, day_date)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_days_event ON event_days(event_id, day_date)`);
+    console.log("✅ Table event_days prête");
 
     // ticket_categories (FK → events)
     await pool.query(`CREATE TABLE IF NOT EXISTS ticket_categories (
@@ -2715,6 +2729,20 @@ console.log("✅ Colonne paid_via prête");
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_event ON scan_logs(event_id, scanned_at DESC)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_scan_logs_ticket ON scan_logs(ticket_id)`);
 
+    // 🆕 MULTI-JOURS : ticket_entries (1 scan max par jour par billet)
+    await pool.query(`CREATE TABLE IF NOT EXISTS ticket_entries (
+      id BIGSERIAL PRIMARY KEY,
+      ticket_id INTEGER NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      day_id INTEGER NOT NULL REFERENCES event_days(id) ON DELETE CASCADE,
+      entry_date DATE NOT NULL,
+      scanned_at TIMESTAMPTZ DEFAULT NOW(),
+      agent_code VARCHAR(20),
+      UNIQUE(ticket_id, entry_date)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_ticket_entries_event ON ticket_entries(event_id, day_id)`);
+    console.log("✅ Table ticket_entries prête");
+
     // ticket_scans, scanner_agents (pas de FK vers tickets)
     await pool.query(`CREATE TABLE IF NOT EXISTS ticket_scans (id SERIAL PRIMARY KEY, event_id INTEGER NOT NULL, ticket_id INTEGER, code VARCHAR(64), result VARCHAR(20) NOT NULL, admin_email VARCHAR(150), scanned_at TIMESTAMPTZ DEFAULT NOW())`);
     await pool.query(`CREATE TABLE IF NOT EXISTS scanner_agents (event_id INTEGER NOT NULL, admin_id VARCHAR(100) NOT NULL, admin_email VARCHAR(150), first_seen TIMESTAMPTZ DEFAULT NOW(), last_seen TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (event_id, admin_id))`);
@@ -2738,22 +2766,23 @@ console.log("✅ Colonne paid_via prête");
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_event ON event_agents(event_id)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_event_agents_code ON event_agents(code)`);
 
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     // PHASE C — ALTERS SUR TABLES NOUVELLEMENT CRÉÉES
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
 
     // ALTER events (toutes les colonnes)
     // --- VUES DES ÉVÉNEMENTS ---
-await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS view_count INTEGER DEFAULT 0`);
-await pool.query(`CREATE TABLE IF NOT EXISTS event_views (
-  id SERIAL PRIMARY KEY,
-  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  visitor_id VARCHAR(100) NOT NULL,
-  view_date DATE DEFAULT CURRENT_DATE,
-  viewed_at TIMESTAMP DEFAULT NOW()
-)`);
-await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_event_views_unique ON event_views(event_id, visitor_id, view_date)`);
-console.log("✅ Système de vues événements prêt");
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS view_count INTEGER DEFAULT 0`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS event_views (
+      id SERIAL PRIMARY KEY,
+      event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+      visitor_id VARCHAR(100) NOT NULL,
+      view_date DATE DEFAULT CURRENT_DATE,
+      viewed_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_event_views_unique ON event_views(event_id, visitor_id, view_date)`);
+    console.log("✅ Système de vues événements prêt");
+
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS archived_at TIMESTAMP`);
     console.log("✅ Colonne archived_at prête");
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS is_private BOOLEAN DEFAULT false`);
@@ -2774,6 +2803,15 @@ console.log("✅ Système de vues événements prêt");
     console.log("✅ Colonne ticket_template_url prête");
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
 
+    // 🆕 MULTI-JOURS : slugs personnalisés (liens courts)
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS organizer_slug VARCHAR(64)`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS invitation_slug VARCHAR(64)`);
+    try {
+      await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_organizer_slug ON events(organizer_slug) WHERE organizer_slug IS NOT NULL`);
+      await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_invitation_slug ON events(invitation_slug) WHERE invitation_slug IS NOT NULL`);
+    } catch (e) { console.error("⚠️ Index slugs:", e.message); }
+    console.log("✅ Colonnes slugs personnalisés prêtes");
+
     // ALTER tickets
     await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS is_revoked BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP`);
@@ -2781,16 +2819,27 @@ console.log("✅ Système de vues événements prêt");
     await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS valid_from TIMESTAMP`);
     await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
     await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS used_by VARCHAR(150)`);
+    // 🆕 MULTI-JOURS
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS valid_until TIMESTAMPTZ`);
+    console.log("✅ Colonnes multi-jours sur tickets prêtes");
 
     // ALTER ticket_orders
     await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS category_id INTEGER REFERENCES ticket_categories(id)`);
     await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS order_type VARCHAR(20) DEFAULT 'purchase'`);
+    // 🆕 MULTI-JOURS
+    await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id) ON DELETE SET NULL`);
+
+    // 🆕 MULTI-JOURS : day_id sur ticket_categories et scan_logs
+    await pool.query(`ALTER TABLE ticket_categories ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id) ON DELETE SET NULL`);
+    await pool.query(`ALTER TABLE scan_logs ADD COLUMN IF NOT EXISTS day_id INTEGER REFERENCES event_days(id) ON DELETE SET NULL`);
+    console.log("✅ Colonnes multi-jours sur categories + scan_logs prêtes");
 
     console.log("✅ Tables billetterie professionnelle prêtes");
 
-    // ─────────────────────────────────────────────────────────────
-    // PHASE D — ALTERS SUR TABLES DE BASE (qui existent déjà)
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
+    // PHASE D — ALTERS SUR TABLES DE BASE
+    // ═══════════════════════════════════════════════════════════════
 
     // professional_applications — colonnes pro
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS company_name VARCHAR(255)`);
@@ -2852,9 +2901,9 @@ console.log("✅ Système de vues événements prêt");
     // admin_logs
     await pool.query(`ALTER TABLE admin_logs ADD COLUMN IF NOT EXISTS admin_email VARCHAR(255)`);
 
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     // PHASE E — SEED ADMIN
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     const adminCheck = await pool.query(`SELECT COUNT(*) FROM admin_users WHERE role = 'super_admin'`);
     if (Number(adminCheck.rows[0].count) === 0) {
       if (process.env.ADMIN_PASSWORD) {
@@ -2866,9 +2915,9 @@ console.log("✅ Système de vues événements prêt");
       }
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // PHASE F — MIGRATIONS (index unique + populate used_transactions)
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
+    // PHASE F — MIGRATIONS (index unique + populate used_transactions + multi-jours)
+    // ═══════════════════════════════════════════════════════════════
     try {
       await pool.query(`
         CREATE UNIQUE INDEX IF NOT EXISTS uniq_professional_payment_ref
@@ -2883,9 +2932,45 @@ console.log("✅ Système de vues événements prêt");
     await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'subscription' FROM subscription_payments ON CONFLICT DO NOTHING`);
     await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) SELECT transaction_id, 'donation' FROM global_donations WHERE transaction_id IS NOT NULL ON CONFLICT DO NOTHING`);
 
-    // ─────────────────────────────────────────────────────────────
+    // 🆕 MULTI-JOURS : migration — créer 1 event_day pour chaque événement sans jour
+    try {
+      const eventsWithoutDay = await pool.query(`
+        SELECT e.id, e.event_date FROM events e
+        WHERE NOT EXISTS (SELECT 1 FROM event_days d WHERE d.event_id = e.id)
+      `);
+      let migratedCount = 0;
+      for (const ev of eventsWithoutDay.rows) {
+        const dayRes = await pool.query(
+          `INSERT INTO event_days (event_id, day_date, name)
+           VALUES ($1, ($2 AT TIME ZONE 'Africa/Porto-Novo')::date, 'Jour 1')
+           ON CONFLICT (event_id, day_date) DO NOTHING
+           RETURNING id`,
+          [ev.id, ev.event_date]);
+        const dayId = dayRes.rows[0]?.id;
+        if (dayId) {
+          await pool.query(`UPDATE ticket_categories SET day_id = $1 WHERE event_id = $2 AND day_id IS NULL`, [dayId, ev.id]);
+          await pool.query(`UPDATE ticket_orders SET day_id = $1 WHERE event_id = $2 AND day_id IS NULL`, [dayId, ev.id]);
+          await pool.query(
+            `UPDATE tickets 
+             SET day_id = $1, 
+                 valid_until = (SELECT (day_date + INTERVAL '1 day')::timestamptz FROM event_days WHERE id = $1)
+             WHERE event_id = $2 AND day_id IS NULL`,
+            [dayId, ev.id]);
+          migratedCount++;
+        }
+      }
+      console.log(`✅ Multi-jours : ${migratedCount} événement(s) migré(s) (${eventsWithoutDay.rows.length} à traiter)`);
+    } catch (e) {
+      console.error("⚠️ Migration multi-jours échouée (non bloquant) :", e.message);
+    }
+
+    // 🆕 Vérifier que le package jsqr est installé (pour le scanner caméra)
+    try { require.resolve('jsqr'); }
+    catch (e) { console.warn("⚠️ Package jsqr manquant — exécuter : npm install jsqr"); }
+
+    // ═══════════════════════════════════════════════════════════════
     // PHASE G — INDEX sur tables de base
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_status ON professional_applications(status)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_city ON professional_applications(city)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_profession ON professional_applications(profession)`);
@@ -2902,9 +2987,9 @@ console.log("✅ Système de vues événements prêt");
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_homepage ON professional_applications(status, subscription_status, created_at DESC)`);
 
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     // PHASE H — FIN
-    // ─────────────────────────────────────────────────────────────
+    // ═══════════════════════════════════════════════════════════════
     console.log("✅ Base de données connectée");
     app.listen(PORT, "0.0.0.0", () => { console.log(`🚀 TrouveMoi démarré sur le port ${PORT}.`); });
   } catch (error) { console.error("❌ Erreur au démarrage :", error); process.exit(1); }
