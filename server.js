@@ -2802,6 +2802,8 @@ async function startServer() {
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS ticket_template_url TEXT`);
     console.log("✅ Colonne ticket_template_url prête");
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_opens_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS scan_grace_hours INTEGER DEFAULT 0`);
+    console.log("✅ Colonne scan_grace_hours prête");
 
     // 🆕 MULTI-JOURS : slugs personnalisés (liens courts)
     await pool.query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS organizer_slug VARCHAR(64)`);
