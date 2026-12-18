@@ -152,16 +152,16 @@ for (let i = 0; i < order.quantity; i++) {
           `UPDATE ticket_categories SET quantity_sold = quantity_sold + $1 WHERE id = $2`,
           [qty, categoryId]);
       }
-      for (let i = 0; i < qty; i++) {
-        await client.query(
-          `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
-           SELECT $1, $2, $3, $4, $5,
-                  CASE WHEN $5 IS NOT NULL THEN (
-                    SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
-                    FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $5
-                  ) ELSE NULL END`,
-          [orderId, eventId, 'TM-' + newCode(10), categoryId || null, dayId || null]);
-      }
+     for (let i = 0; i < qty; i++) {
+  await client.query(
+    `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
+     SELECT $1, $2, $3, $4, $5::integer,
+            CASE WHEN $5::integer IS NOT NULL THEN (
+              SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+              FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $5::integer
+            ) ELSE NULL END`,
+    [orderId, eventId, 'TM-' + newCode(10), categoryId || null, dayId || null]);
+}
       await client.query('COMMIT');
       return { ok: true };
     } catch (err) {
