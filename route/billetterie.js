@@ -42,27 +42,57 @@ const router = express.Router();
     return r.rows[0].n;
   }
 
-  // Récupère les jours d'un événement (avec fallback sur event_date)
+  // Jours d'un événement (avec fallback sur event_date)
   async function getEventDays(eventId) {
     const r = await pool.query(
       `SELECT id, day_date, name FROM event_days WHERE event_id = $1 ORDER BY day_date ASC`,
-      [eventId]
-    );
+      [eventId]);
     return r.rows;
   }
 
-  // Récupère le jour en cours pour un événement (ou null)
-  async function getTodayDay(eventId) {
-    const r = await pool.query(
-      `SELECT id, name, day_date FROM event_days 
-       WHERE event_id = $1 AND day_date = (NOW() AT TIME ZONE 'Africa/Porto-Novo')::date`,
-      [eventId]
-    );
-    return r.rows[0] || null;
+  // ✅ GRÂCE : retourne les IDs de tous les jours ACTIFS (calendaire OU en grâce)
+  async function getActiveDayIds(eventId) {
+    const r = await pool.query(`
+      SELECT d.id
+      FROM event_days d
+      JOIN events e ON e.id = d.event_id
+      WHERE d.event_id = $1
+        AND (
+          d.day_date = (NOW() AT TIME ZONE 'Africa/Porto-Novo')::date
+          OR (
+            COALESCE(e.scan_grace_hours, 0) > 0
+            AND d.day_date = (NOW() AT TIME ZONE 'Africa/Porto-Novo' - (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::date
+            AND EXTRACT(HOUR FROM (NOW() AT TIME ZONE 'Africa/Porto-Novo')) < COALESCE(e.scan_grace_hours, 0)
+          )
+        )
+    `, [eventId]);
+    return new Set(r.rows.map(r => r.id));
+  }
+
+  // ✅ GRÂCE : retourne les jours actifs détaillés (pour le bandeau scanner)
+  async function getActiveDays(eventId) {
+    const r = await pool.query(`
+      SELECT d.id, d.name, d.day_date,
+             CASE WHEN d.day_date = (NOW() AT TIME ZONE 'Africa/Porto-Novo')::date 
+                  THEN true ELSE false END AS is_today
+      FROM event_days d
+      JOIN events e ON e.id = d.event_id
+      WHERE d.event_id = $1
+        AND (
+          d.day_date = (NOW() AT TIME ZONE 'Africa/Porto-Novo')::date
+          OR (
+            COALESCE(e.scan_grace_hours, 0) > 0
+            AND d.day_date = (NOW() AT TIME ZONE 'Africa/Porto-Novo' - (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::date
+            AND EXTRACT(HOUR FROM (NOW() AT TIME ZONE 'Africa/Porto-Novo')) < COALESCE(e.scan_grace_hours, 0)
+          )
+        )
+      ORDER BY is_today DESC, d.day_date DESC
+    `, [eventId]);
+    return r.rows;
   }
 
   // Marque la commande payée et crée les billets (idempotent, transaction unique)
-  // ✅ Multi-jours : insère day_id + valid_until sur chaque billet
+  // ✅ valid_until inclut la grâce horaire
   async function finalizeOrder(order, transactionId) {
     const client = await pool.connect();
     try {
@@ -86,12 +116,15 @@ const router = express.Router();
           [order.quantity, order.category_id]);
       }
 
-      // ✅ Créer les billets avec day_id + valid_until
+      // ✅ Créer les billets avec valid_until incluant la grâce
       for (let i = 0; i < order.quantity; i++) {
         await client.query(
           `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
            SELECT $1, $2, $3, $4, $5,
-                  CASE WHEN $5 IS NOT NULL THEN (SELECT (day_date + INTERVAL '1 day')::timestamptz FROM event_days WHERE id = $5) ELSE NULL END`,
+                  CASE WHEN $5 IS NOT NULL THEN (
+                    SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+                    FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $5
+                  ) ELSE NULL END`,
           [order.id, order.event_id, 'TM-' + newCode(10), order.category_id || null, order.day_id || null]);
       }
 
@@ -105,6 +138,7 @@ const router = express.Router();
   }
 
   // Émet un billet gratuit sans passer par Kkiapay
+  // ✅ valid_until inclut la grâce horaire
   async function issueFreeTickets(orderId, eventId, categoryId, dayId, qty) {
     const client = await pool.connect();
     try {
@@ -122,7 +156,10 @@ const router = express.Router();
         await client.query(
           `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
            SELECT $1, $2, $3, $4, $5,
-                  CASE WHEN $5 IS NOT NULL THEN (SELECT (day_date + INTERVAL '1 day')::timestamptz FROM event_days WHERE id = $5) ELSE NULL END`,
+                  CASE WHEN $5 IS NOT NULL THEN (
+                    SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+                    FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $5
+                  ) ELSE NULL END`,
           [orderId, eventId, 'TM-' + newCode(10), categoryId || null, dayId || null]);
       }
       await client.query('COMMIT');
@@ -141,7 +178,6 @@ const router = express.Router();
   // ==========================================
   router.get('/billetterie', async (req, res) => {
     try {
-      // ✅ On joint event_days pour avoir la plage de dates + le nombre de jours
       const r = await pool.query(`
         SELECT e.*,
           (SELECT MAX(day_date) FROM event_days WHERE event_id = e.id) AS last_day_date,
@@ -180,7 +216,7 @@ const router = express.Router();
   });
 
   // ==========================================
-  // PUBLIC : page événement (avec support multi-jours)
+  // PUBLIC : page événement (multi-jours)
   // ==========================================
   router.get('/billetterie/:id(\\d+)', async (req, res) => {
     try {
@@ -196,7 +232,7 @@ const router = express.Router();
       const ev = r.rows[0];
       if (!ev) return res.status(404).send(msgPage('Événement introuvable', '<p>Cet événement n\'existe pas ou n\'est plus en vente.</p>'));
 
-      // ✅ Tracking vue : SEULEMENT pour les événements publics, avec cookie + dédup par jour
+      // Tracking vue : SEULEMENT pour les événements publics
       if (!ev.is_private) {
         try {
           let visitorId = readCookieSimple(req, 'tm_visitor_id');
@@ -216,13 +252,11 @@ const router = express.Router();
         } catch (trackErr) { console.error('view tracking:', trackErr.message); }
       }
 
-      // ✅ Récupérer les jours + catégories par jour
       const days = await getEventDays(ev.id);
       const catsRes = await pool.query(
         `SELECT id, name, price, quantity_total, quantity_sold, color, description, day_id
          FROM ticket_categories WHERE event_id = $1 ORDER BY day_id NULLS LAST, display_order, id`,
-        [ev.id]
-      );
+        [ev.id]);
       const catsByDay = {};
       for (const cat of catsRes.rows) {
         const key = cat.day_id || 'none';
@@ -240,7 +274,6 @@ const router = express.Router();
       const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
       const success = req.query.success ? `<p style="color:#065f46;font-weight:bold;background:#f0fdf4;padding:10px;border-radius:8px;">✅ ${e(String(req.query.success).slice(0, 200))}</p>` : '';
 
-      // ✅ Rendu d'une carte de catégorie (helper réutilisable)
       const renderCatCard = (cat, dayId, dayName) => {
         const sold = cat.quantity_sold;
         const total = cat.quantity_total;
@@ -275,7 +308,6 @@ const router = express.Router();
         `;
       };
 
-      // ✅ Multi-jours : onglets par jour
       let categoriesHtml = '';
       if (days.length > 1) {
         categoriesHtml = `
@@ -308,7 +340,6 @@ const router = express.Router();
         }
       }
 
-      // Formulaire d'achat
       const form = remainingTotal <= 0 ? `<p style="color:#b91c1c;font-weight:bold;">🚫 Complet</p>` : `
         <div id="purchaseForm" style="display:none; margin-top:20px; padding:20px; background:#f8fafc; border-radius:12px;">
           <h3 id="selectedCategoryLabel" style="margin-top:0;"></h3>
@@ -324,12 +355,10 @@ const router = express.Router();
         </div>
       `;
 
-      // Message si multi-jours sans catégories
       const noCatMessage = remainingTotal > 0 && !categoriesHtml && days.length > 1
         ? `<p style="color:#f59e0b; text-align:center; padding:15px;">Aucune catégorie n'est encore configurée pour cet événement.</p>`
         : '';
 
-      // Si pas de catégories du tout (cas ancien), on garde le prix global
       const legacyNoCat = !categoriesHtml && catsRes.rows.length === 0 && remainingTotal > 0
         ? `<p>🎟️ Prix : <strong>${e(fmtMoney(ev.ticket_price))}</strong> / billet · Places restantes : <strong>${Math.max(remainingTotal, 0)}</strong></p>`
         : '';
@@ -460,7 +489,6 @@ const router = express.Router();
       await client.query('BEGIN');
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['ticket-event-' + req.params.id]);
 
-      // ✅ Blocage si événement privé
       const r = await client.query(
         `SELECT * FROM events WHERE id = $1 AND status = 'published' AND event_date > NOW() - INTERVAL '6 hours' AND COALESCE(is_private, false) = false`,
         [req.params.id]);
@@ -468,7 +496,6 @@ const router = express.Router();
       if (!ev) { await client.query('ROLLBACK'); return back('Événement indisponible.'); }
       if (ev.is_private) { await client.query('ROLLBACK'); return back('Cet événement est privé.'); }
 
-      // ✅ Vérifier le jour si fourni
       if (dayId) {
         const dayCheck = await client.query(
           `SELECT 1 FROM event_days WHERE id = $1 AND event_id = $2`,
@@ -485,19 +512,16 @@ const router = express.Router();
         if (!cat.rows.length) { await client.query('ROLLBACK'); return back('Catégorie invalide.'); }
         const c = cat.rows[0];
 
-        // ✅ Si la catégorie a un day_id, le dayId du form doit correspondre
         if (c.day_id && dayId && c.day_id !== dayId) {
           await client.query('ROLLBACK');
           return back('Cette catégorie n\'appartient pas au jour choisi.');
         }
-        // Si la catégorie a un day_id mais pas le form, on l'utilise quand même
         const effectiveDayId = dayId || c.day_id || null;
 
         const remainingInCat = c.quantity_total - c.quantity_sold;
         if (remainingInCat < qty) { await client.query('ROLLBACK'); return back(`Pas assez de places dans "${c.name}" (reste ${remainingInCat}).`); }
         categoryPrice = c.price;
 
-        // ✅ Créer la commande
         const code = newCode(4);
         const accessToken = newCode(24);
         const totalAmount = categoryPrice * qty;
@@ -510,7 +534,6 @@ const router = express.Router();
 
         await client.query('COMMIT');
 
-        // ✅ Si gratuit, émettre directement sans Kkiapay
         if (totalAmount === 0) {
           const issue = await issueFreeTickets(orderId, ev.id, categoryId, effectiveDayId, qty);
           if (issue.ok) return res.redirect(303, '/mes-billets/' + accessToken);
@@ -519,7 +542,6 @@ const router = express.Router();
 
         return res.redirect(303, '/billetterie/paiement/' + code);
       } else {
-        // Pas de catégorie
         const catCheck = await client.query(`SELECT COUNT(*) FROM ticket_categories WHERE event_id = $1`, [ev.id]);
         if (Number(catCheck.rows[0].count) > 0) { await client.query('ROLLBACK'); return back('Veuillez choisir une catégorie.'); }
         if (ev.capacity - await soldCount(client, ev.id) < qty) { await client.query('ROLLBACK'); return back('Pas assez de places disponibles.'); }
@@ -655,7 +677,6 @@ const router = express.Router();
           if (catRes.rows.length) categoryName = catRes.rows[0].name;
         }
 
-        // ✅ Nom du jour sur le billet (si multi-jours)
         let dayLabel = '';
         if (tk.day_id) {
           const dayRes = await pool.query(`SELECT name, day_date FROM event_days WHERE id = $1`, [tk.day_id]);
@@ -800,7 +821,7 @@ router.get('/scan', async (req, res) => {
   </section>`, null));
 });
 
-// --- LOGIN AGENT (expiration sur dernière date du dernier jour) ---
+// --- LOGIN AGENT ---
 router.post('/scan/login', async (req, res) => {
   const ip = clientIp(req);
   if (!(await takeRateLimit('scan_login_' + ip, 10, 15 * 60 * 1000))) {
@@ -819,7 +840,6 @@ router.post('/scan/login', async (req, res) => {
     return res.redirect(303, '/scan?err=' + encodeURIComponent('Code invalide ou accès révoqué.'));
   }
 
-  // ✅ Expiration : sur la dernière date du dernier jour, sinon event_date
   const lastDayRes = await pool.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [agent.event_id]);
   const lastDate = lastDayRes.rows[0]?.last || agent.event_date;
   const expTime = new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
@@ -850,13 +870,18 @@ router.get('/scan/board', requireScanAgent, async (req, res) => {
   const evRes = await pool.query(`SELECT name, event_date, venue FROM events WHERE id = $1`, [agent.event_id]);
   const ev = evRes.rows[0];
 
-  // ✅ Bandeau "jour actuel" pour multi-jours
-  const todayDay = await getTodayDay(agent.event_id);
+  // ✅ Bandeau jours actifs avec indication de grâce
+  const activeDays = await getActiveDays(agent.event_id);
   let dayBanner = '';
-  if (todayDay) {
-    dayBanner = `<div style="background:#8b5cf6;color:white;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 ${e(todayDay.name || 'Jour')} — ${fmtDateShort(todayDay.day_date)}</div>`;
+  if (!activeDays.length) {
+    dayBanner = `<div style="background:#fef3c7;color:#92400e;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">⚠️ Aucun jour actif pour cet événement</div>`;
+  } else if (activeDays.length === 1) {
+    const d = activeDays[0];
+    const graceNote = d.is_today ? '' : ' 🌙 (en grâce après minuit)';
+    dayBanner = `<div style="background:#8b5cf6;color:white;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 ${e(d.name || 'Jour')} — ${fmtDateShort(d.day_date)}${graceNote}</div>`;
   } else {
-    dayBanner = `<div style="background:#fef3c7;color:#92400e;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">⚠️ Aucun jour prévu aujourd'hui pour cet événement</div>`;
+    const labels = activeDays.map(d => `${e(d.name || 'Jour')}${d.is_today ? '' : ' 🌙'}`).join(' + ');
+    dayBanner = `<div style="background:#8b5cf6;color:white;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 Jours actifs : ${labels}</div>`;
   }
 
   res.send(page("Scanner", `<section class="card" style="max-width:520px;margin:20px auto;text-align:center;">
@@ -935,7 +960,7 @@ router.get('/scan/board', requireScanAgent, async (req, res) => {
       var v = document.getElementById('manual').value.trim(); if (v) verify(v);
     });
 
-    // ✅ Scanner externe (mode HID clavier) : Syble, etc.
+    // ✅ Scanner externe (mode HID clavier)
     var scanBuffer = '', lastKey = 0;
     document.addEventListener('keydown', function(e) {
       var now = Date.now();
@@ -953,7 +978,7 @@ router.get('/scan/board', requireScanAgent, async (req, res) => {
   </script>`, null));
 });
 
-// --- VERIFY AGENT (avec multi-jours + wrong_day + ticket_entries) ---
+// --- VERIFY AGENT (avec multi-jours + GRÂCE) ---
 router.post('/scan/verify', requireScanAgent, async (req, res) => {
   const eventId = req.scanAgent.event_id;
   const code = String(req.body.code || '').trim().slice(0, 64);
@@ -1000,18 +1025,17 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
         ticketId = tk.id;
         extra = { message: 'Ce billet a expiré' };
       } else if (tk.day_id) {
-        // ✅ Multi-jours : vérifier que c'est le bon jour
-        const todayDay = await getTodayDay(eventId);
-        if (!todayDay) {
+        // ✅ GRÂCE : vérifier que le billet correspond à un jour ACTIF (calendaire ou en grâce)
+        const activeDayIds = await getActiveDayIds(eventId);
+        if (!activeDayIds.size) {
           result = 'wrong_day';
           ticketId = tk.id;
           extra = { message: 'Aucun événement prévu aujourd\'hui.' };
-        } else if (todayDay.id !== tk.day_id) {
+        } else if (!activeDayIds.has(tk.day_id)) {
           result = 'wrong_day';
           ticketId = tk.id;
           extra = { message: `Ce billet est valable uniquement pour : ${tk.day_name || 'un autre jour'}` };
         } else {
-          // ✅ Vérifier si déjà scanné aujourd'hui (via ticket_entries)
           const entryCheck = await pool.query(
             `SELECT 1 FROM ticket_entries WHERE ticket_id = $1 AND entry_date = $2`,
             [tk.id, today]);
@@ -1024,7 +1048,6 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
               `UPDATE tickets SET status = 'used', used_at = NOW(), used_by = $1 WHERE id = $2 AND status = 'valid' AND is_revoked = false RETURNING id, order_id`,
               ['agent:' + agent.code, tk.id]);
             if (upd.rows.length) {
-              // Enregistrer l'entrée
               await pool.query(
                 `INSERT INTO ticket_entries (ticket_id, event_id, day_id, entry_date, agent_code)
                  VALUES ($1, $2, $3, $4, $5)
@@ -1068,7 +1091,6 @@ router.post('/scan/verify', requireScanAgent, async (req, res) => {
       }
     }
 
-    // Log avec day_id si applicable
     const dayIdForLog = ticketCheck.rows[0]?.day_id || null;
     await pool.query(
       `INSERT INTO scan_logs (ticket_id, event_id, day_id, agent_id, agent_code, agent_name, device_info, result, ip_address)
@@ -1096,7 +1118,6 @@ router.get('/admin/scanner', requireAdmin, requireSuperAdmin, async (req, res) =
   noStore(res);
   const csrf = getCsrf(req);
 
-  // ✅ Liste des événements : multi-jours (dernier jour + 48h)
   const evs = await pool.query(`
     SELECT e.id, e.name, e.event_date,
            (SELECT MAX(day_date) FROM event_days WHERE event_id = e.id) AS last_day_date
@@ -1186,7 +1207,7 @@ router.get('/admin/scanner', requireAdmin, requireSuperAdmin, async (req, res) =
     ping(); setInterval(ping, 20000);
     ev.addEventListener('change', ping);
 
-    // ✅ Scanner externe (mode HID clavier)
+    // ✅ Scanner externe
     var scanBuffer = '', lastKey = 0;
     document.addEventListener('keydown', function(e) {
       var now = Date.now();
@@ -1268,7 +1289,7 @@ router.post('/admin/scanner/ping', requireAdmin, verifyCsrf, async (req, res) =>
   try { await touchAgent(id, req.adminSession); res.json({ ok: true }); } catch (err) { res.json({ ok: false }); }
 });
 
-// ✅ Scanner admin (même logique multi-jours que l'agent)
+// ✅ Scanner admin (avec GRÂCE)
 router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.body.event_id, 10);
   const code = String(req.body.code || '').trim().slice(0, 64);
@@ -1319,12 +1340,13 @@ router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) 
         ticketId = tk.id;
         extra = { message: 'Ce billet a expiré' };
       } else if (tk.day_id) {
-        const todayDay = await getTodayDay(eventId);
-        if (!todayDay) {
+        // ✅ GRÂCE
+        const activeDayIds = await getActiveDayIds(eventId);
+        if (!activeDayIds.size) {
           result = 'wrong_day';
           ticketId = tk.id;
           extra = { message: 'Aucun événement prévu aujourd\'hui.' };
-        } else if (todayDay.id !== tk.day_id) {
+        } else if (!activeDayIds.has(tk.day_id)) {
           result = 'wrong_day';
           ticketId = tk.id;
           extra = { message: `Ce billet est valable uniquement pour : ${tk.day_name || 'un autre jour'}` };
@@ -1398,14 +1420,13 @@ router.post('/admin/scanner/verify', requireAdmin, verifyCsrf, async (req, res) 
 });
 
 // ==========================================
-// SUPER ADMIN : liste des événements (avec multi-jours + archives)
+// SUPER ADMIN : liste des événements
 // ==========================================
 router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, res) => {
   noStore(res);
   const csrf = getCsrf(req);
   const filter = String(req.query.filter || 'all');
 
-  // ✅ Multi-jours : on récupère last_day_date et day_count
   const evs = await pool.query(`
     SELECT e.*,
            (SELECT MAX(day_date) FROM event_days WHERE event_id = e.id) AS last_day_date,
@@ -1425,7 +1446,6 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
   const isPast = (ev) => {
     if (ev.archived_at) return false;
     if (ev.status === 'cancelled' || ev.status === 'closed') return true;
-    // ✅ Utiliser last_day_date (dernier jour) sinon event_date
     const lastDate = ev.last_day_date || ev.event_date;
     return new Date(lastDate) < now;
   };
@@ -1468,7 +1488,6 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
     const canPublish = ev.status === 'draft';
     const dayCount = Number(ev.day_count || 0);
 
-    // ✅ Affichage de la date (plage si multi-jours)
     let dateDisplay;
     if (dayCount > 1 && ev.last_day_date) {
       dateDisplay = `Du ${fmtDateShort(ev.event_date)} au ${fmtDateShort(ev.last_day_date)} · <strong>${dayCount} jours</strong>`;
@@ -1541,7 +1560,7 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
   </section>`, null));
 });
   // ==========================================
-// PAGE CRÉATION NOUVEL ÉVÉNEMENT (avec multi-jours)
+// PAGE CRÉATION NOUVEL ÉVÉNEMENT (multi-jours)
 // ==========================================
 router.get('/admin/billetterie/nouveau', requireAdmin, requireSuperAdmin, async (req, res) => {
   noStore(res);
@@ -1695,7 +1714,6 @@ router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.
     return res.status(400).send(page("Erreur", `<section class="card"><p>Nom et lieu requis.</p>${adminBack}</section>`, null));
   }
 
-  // Récupérer les jours du formulaire
   const days = [];
   for (let i = 1; i <= dayCount; i++) {
     const d = String(req.body['day_' + i + '_date'] || '').trim();
@@ -1706,7 +1724,7 @@ router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.
     days.push({ date: d, name: nm || `Jour ${i}` });
   }
 
-  let price, cap, invitationToken = null, invitationSlug = null;
+  let price, cap, invitationToken = null;
   if (isPrivate) {
     const quota = parseInt(req.body.invitation_quota, 10);
     if (!(quota >= 1)) {
@@ -1730,7 +1748,6 @@ router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.
   }
 
   try {
-    // INSERT event (avec event_date = Jour 1)
     const firstDate = days[0].date + ':00+01:00';
     const r = await pool.query(
       `INSERT INTO events (name, description, venue, event_date, ticket_price, capacity, organizer_token, image_url, is_private, invitation_quota, invitation_token) 
@@ -1738,7 +1755,6 @@ router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.
       [name, description, venue, firstDate, price, cap, newCode(24), imageUrl, isPrivate, isPrivate ? cap : 0, invitationToken]);
     const eventId = r.rows[0].id;
 
-    // Créer les event_days
     for (const d of days) {
       await pool.query(
         `INSERT INTO event_days (event_id, day_date, name) VALUES ($1, $2, $3)`,
@@ -1754,7 +1770,7 @@ router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.
 });
 
 // ==========================================
-// PAGE GESTION ÉVÉNEMENT (avec multi-jours + catégories par jour)
+// PAGE GESTION ÉVÉNEMENT (avec grâce horaire)
 // ==========================================
 router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, async (req, res) => {
   noStore(res);
@@ -1785,8 +1801,6 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
 
   const orgUrl = `${APP_URL}/organisateur/${ev.organizer_token}`;
   const next = ev.status === 'draft' ? ['published', 'Publier'] : ev.status === 'published' ? ['closed', 'Clôturer la vente'] : ev.status === 'cancelled' ? [null, null] : ['published', 'Rouvrir la vente'];
-
-  // Compteur de jours
   const dayCount = days.length;
 
   res.send(page(ev.name, `<section class="card">${adminBack}
@@ -1891,7 +1905,6 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
     <div style="background:#f0f9ff; padding:12px; border-radius:8px; margin-bottom:15px;">
       <p style="font-size:13px; margin-bottom:6px;"><strong>Lien organisateur</strong> (tableau de bord temps réel, expire 48h après le dernier jour) :</p>
       <input readonly value="${e(orgUrl)}" onclick="this.select()" style="width:100%; font-size:13px;">
-      ${dayCount > 1 ? `<p style="font-size:12px; color:#64748b; margin-top:6px;">📅 Multi-jours : chaque jour a sa page publique /billetterie/${ev.id}</p>` : ''}
     </div>
 
     ${ev.is_private ? `
@@ -1899,7 +1912,7 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
         <h3 style="margin-top:0;">🔒 Événement privé</h3>
         <p style="font-size:13px;">Lien d'invitation :</p>
         <input readonly value="${APP_URL}/invitation/${e(ev.invitation_token || '')}" onclick="this.select()" style="width:100%; font-size:13px;">
-        <p style="font-size:12px; color:#64748b; margin-top:6px;">Quota : ${ev.invitation_quota || 0} invitations max${dayCount > 1 ? ' (global sur tous les jours)' : ''}</p>
+        <p style="font-size:12px; color:#64748b; margin-top:6px;">Quota : ${ev.invitation_quota || 0} invitations max</p>
 
         <details style="margin-top:12px;">
           <summary style="cursor:pointer; font-weight:bold; color:#8b5cf6;">🌐 Visibilité publique (optionnel)</summary>
@@ -1983,12 +1996,24 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
       </div>
     `}
 
-    <h3>⏰ Heure d'ouverture des scans (global à l'événement)</h3>
+    <h3>⏰ Heure d'ouverture des scans</h3>
     <form method="POST" action="/admin/billetterie/${ev.id}/scan-opens-at" style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:15px;">
       <input type="hidden" name="csrfToken" value="${e(csrf)}">
       <label>Les scans sont autorisés à partir de :</label>
       <input type="datetime-local" name="scan_opens_at" value="${ev.scan_opens_at ? new Date(ev.scan_opens_at).toISOString().slice(0,16) : ''}">
       <button class="button" type="submit" style="margin-top:8px;">Enregistrer</button>
+    </form>
+
+    <h3>🌙 Grâce après minuit (soirées tardives)</h3>
+    <form method="POST" action="/admin/billetterie/${ev.id}/grace-hours" style="background:#fef3c7; padding:12px; border-radius:8px; margin-bottom:15px;">
+      <input type="hidden" name="csrfToken" value="${e(csrf)}">
+      <label>Combien d'heures après minuit les scans restent-ils ouverts ?</label>
+      <input type="number" name="scan_grace_hours" min="0" max="12" value="${ev.scan_grace_hours || 0}" style="width:80px; padding:8px; border-radius:6px; border:1px solid #cbd5e1;">
+      <button class="button" type="submit" style="margin-top:8px; background:#f59e0b;">Enregistrer</button>
+      <p style="font-size:12px; color:#92400e; margin-top:5px;">
+        <strong>0</strong> = pas de grâce (scan s'arrête à minuit).<br>
+        <strong>6</strong> = les billets du jour J restent valides jusqu'à 6h du matin le lendemain.
+      </p>
     </form>
 
     <h3>🛠️ Récupérer une commande bloquée</h3>
@@ -2065,7 +2090,6 @@ router.post('/admin/billetterie/:id(\\d+)/visible-public', requireAdmin, require
   res.redirect(303, '/admin/billetterie/' + eventId);
 });
 
-// ✅ Annuler (avec notification multi-jours)
 router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const reason = String(req.body.reason || '').trim().slice(0, 500);
@@ -2079,18 +2103,14 @@ router.post('/admin/billetterie/:id(\\d+)/annuler', requireAdmin, requireSuperAd
   const buyers = await pool.query(
     `SELECT DISTINCT buyer_name, buyer_email, buyer_phone FROM ticket_orders WHERE event_id = $1 AND status = 'paid'`,
     [eventId]);
-  await logAdminAction('event_cancelled', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Annulation : ${reason} (${buyers.rows.length} acheteurs)`);
+  await logAdminAction('event_cancelled', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Annulation : ${reason}`);
   if (buyers.rows.length > 0) {
-    const notifyResult = await notifyAllBuyers(
-      eventId,
-      `⚠️ Événement annulé : ${evName}`,
-      `L'événement "${evName}" a été annulé. Raison : ${reason}. Vous serez remboursé sous 48h.`);
+    await notifyAllBuyers(eventId, `⚠️ Événement annulé : ${evName}`, `L'événement "${evName}" a été annulé. Raison : ${reason}. Vous serez remboursé sous 48h.`);
     await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
   }
   res.redirect(303, '/admin/billetterie/' + eventId);
 });
 
-// ✅ Reporter (décale tous les jours du même delta)
 router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const dateStr = String(req.body.new_date || '');
@@ -2103,7 +2123,6 @@ router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperA
   const evName = evRes.rows[0].name;
 
   const newDateFull = dateStr + ':00+01:00';
-  // Calculer le delta en jours
   const oldDate = new Date(evRes.rows[0].event_date);
   const newDate = new Date(dateStr);
   const deltaMs = newDate.getTime() - oldDate.getTime();
@@ -2113,7 +2132,6 @@ router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperA
     `UPDATE events SET postponed_to = $1, event_date = $1, postpone_message = $2 WHERE id = $3`,
     [newDateFull, message, eventId]);
 
-  // ✅ Décaler tous les event_days du même delta
   if (deltaDays !== 0) {
     await pool.query(
       `UPDATE event_days SET day_date = day_date + $1 WHERE event_id = $2`,
@@ -2123,15 +2141,12 @@ router.post('/admin/billetterie/:id(\\d+)/reporter', requireAdmin, requireSuperA
   await logAdminAction('event_postponed', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Reporté au ${dateStr} (delta ${deltaDays} jours)`);
 
   const dateFmt = new Date(newDateFull).toLocaleDateString('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Porto-Novo' });
-  const notifyResult = await notifyAllBuyers(
-    eventId,
-    `📅 Événement reporté : ${evName}`,
-    `L'événement "${evName}" a été reporté au ${dateFmt}. Tous les jours sont décalés. Vos billets restent valides. ${message ? "Message : " + message : ""}`);
+  await notifyAllBuyers(eventId, `📅 Événement reporté : ${evName}`, `L'événement "${evName}" a été reporté au ${dateFmt}. Tous les jours sont décalés. Vos billets restent valides. ${message ? "Message : " + message : ""}`);
   await pool.query(`UPDATE events SET notification_sent_at = NOW() WHERE id = $1`, [eventId]);
   res.redirect(303, '/admin/billetterie/' + eventId);
 });
   // ==========================================
-// CSV EXPORTS (avec colonne Jour)
+// CSV EXPORTS
 // ==========================================
 router.get('/admin/billetterie/:id(\\d+)/remboursements.csv', requireAdmin, requireSuperAdmin, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
@@ -2201,7 +2216,6 @@ router.get('/admin/billetterie/:id(\\d+)/participants.csv', requireAdmin, requir
   res.send(csv);
 });
 
-// ✅ Nouveau : export par jour
 router.get('/admin/billetterie/:id(\\d+)/participants-jour/:dayId(\\d+).csv', requireAdmin, requireSuperAdmin, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const dayId = parseInt(req.params.dayId, 10);
@@ -2245,6 +2259,26 @@ router.post('/admin/billetterie/:id(\\d+)/scan-opens-at', requireAdmin, requireS
   res.redirect(303, '/admin/billetterie/' + req.params.id);
 });
 
+// ✅ NOUVELLE ROUTE : Grâce après minuit
+router.post('/admin/billetterie/:id(\\d+)/grace-hours', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const eventId = parseInt(req.params.id, 10);
+  const hours = Math.max(0, Math.min(12, parseInt(req.body.scan_grace_hours, 10) || 0));
+  await pool.query(`UPDATE events SET scan_grace_hours = $1 WHERE id = $2`, [hours, eventId]);
+
+  // Recalculer valid_until des billets existants pour refléter la nouvelle grâce
+  await pool.query(`
+    UPDATE tickets t
+    SET valid_until = (
+      SELECT (d.day_date + INTERVAL '1 day' + ($1 || ' hours')::interval)::timestamptz
+      FROM event_days d WHERE d.id = t.day_id
+    )
+    WHERE t.event_id = $2 AND t.day_id IS NOT NULL
+  `, [hours, eventId]);
+
+  await logAdminAction('event_grace_hours_updated', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Grâce : ${hours}h`);
+  res.redirect(303, '/admin/billetterie/' + eventId);
+});
+
 router.post('/admin/billetterie/:id(\\d+)/template', requireAdmin, requireSuperAdmin, upload.single('template'), verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   if (!req.file) return res.redirect(303, '/admin/billetterie/' + eventId);
@@ -2256,9 +2290,6 @@ router.post('/admin/billetterie/:id(\\d+)/template', requireAdmin, requireSuperA
   res.redirect(303, '/admin/billetterie/' + eventId);
 });
 
-// ==========================================
-// GESTION DES CATÉGORIES (avec day_id)
-// ==========================================
 router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const name = String(req.body.name || '').trim().slice(0, 100);
@@ -2272,7 +2303,6 @@ router.post('/admin/billetterie/:id(\\d+)/categories', requireAdmin, requireSupe
     return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Champs invalides.</p></section>`, null));
   }
 
-  // ✅ Vérifier que le day_id appartient à l'événement
   if (dayId) {
     const dayCheck = await pool.query(`SELECT 1 FROM event_days WHERE id = $1 AND event_id = $2`, [dayId, eventId]);
     if (!dayCheck.rows.length) {
@@ -2310,9 +2340,6 @@ router.post('/admin/billetterie/:id(\\d+)/categories/:catId(\\d+)/supprimer', re
   }
 });
 
-// ==========================================
-// JOURS : ajout / suppression / quota
-// ==========================================
 router.post('/admin/billetterie/:id(\\d+)/jours', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const dateStr = String(req.body.day_date || '').trim();
@@ -2325,7 +2352,7 @@ router.post('/admin/billetterie/:id(\\d+)/jours', requireAdmin, requireSuperAdmi
     await pool.query(
       `INSERT INTO event_days (event_id, day_date, name) VALUES ($1, $2, $3)`,
       [eventId, dayDate, name || 'Jour']);
-    await logAdminAction('event_day_added', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Jour ajouté : ${dayDate}${name ? ' (' + name + ')' : ''}`);
+    await logAdminAction('event_day_added', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Jour ajouté : ${dayDate}`);
   } catch (e) {
     if (e.code === '23505') return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>❌ Ce jour existe déjà.</p></section>`, null));
     console.error('add day error:', e);
@@ -2337,21 +2364,18 @@ router.post('/admin/billetterie/:id(\\d+)/jours/:dayId(\\d+)/supprimer', require
   const eventId = parseInt(req.params.id, 10);
   const dayId = parseInt(req.params.dayId, 10);
   try {
-    // Bloquer si des ventes existent sur ce jour
     const sales = await pool.query(
       `SELECT COUNT(*)::int AS n FROM ticket_orders WHERE event_id = $1 AND day_id = $2 AND status = 'paid'`,
       [eventId, dayId]);
     if (sales.rows[0].n > 0) {
       return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>❌ Impossible de supprimer : ${sales.rows[0].n} commande(s) payée(s) sur ce jour.</p></section>`, null));
     }
-    // Supprimer (cascade sur les catégories liées)
     await pool.query(`DELETE FROM event_days WHERE id = $1 AND event_id = $2`, [dayId, eventId]);
     await logAdminAction('event_day_removed', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Jour supprimé`);
   } catch (e) { console.error('remove day error:', e); }
   res.redirect(303, '/admin/billetterie/' + eventId);
 });
 
-// ✅ Nouveau : augmenter quota / capacité
 router.post('/admin/billetterie/:id(\\d+)/quota', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const evRes = await pool.query(`SELECT * FROM events WHERE id = $1`, [eventId]);
@@ -2398,9 +2422,6 @@ router.post('/admin/billetterie/:id(\\d+)/recuperer', requireAdmin, requireSuper
   res.redirect(303, '/admin/billetterie/' + req.params.id);
 });
 
-// ==========================================
-// AGENTS DE SCAN
-// ==========================================
 router.post('/admin/billetterie/:id(\\d+)/agents', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
   const eventId = parseInt(req.params.id, 10);
   const name = String(req.body.name || '').trim().slice(0, 100);
@@ -2435,11 +2456,10 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
   res.redirect(303, '/admin/billetterie/' + eventId);
 });
   // ==========================================
-  // ORGANISATEUR (lien secret, expire 48h après dernier jour)
+  // ORGANISATEUR
   // ==========================================
   async function loadOrganizerEvent(token) {
     const t = String(token);
-    // ✅ Support organizer_token (48 hex) OU organizer_slug (a-z0-9-)
     if (!/^[A-F0-9]{48}$/.test(t) && !/^[a-z0-9-]{4,40}$/.test(t)) return { code: 404 };
     const r = await pool.query(
       `SELECT * FROM events WHERE organizer_token = $1 OR organizer_slug = $1`,
@@ -2447,7 +2467,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
     const ev = r.rows[0];
     if (!ev) return { code: 404 };
 
-    // ✅ Expiration sur la DERNIÈRE date du DERNIER jour
     const lastDayRes = await pool.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [ev.id]);
     const lastDate = lastDayRes.rows[0]?.last || ev.event_date;
     if (Date.now() > new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000) return { code: 410 };
@@ -2474,12 +2493,10 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
     return r.rows;
   }
 
-  // ✅ organizerData avec multi-jours + pagination + vrais agents + vues conditionnelles
   async function organizerData(ev, guestPage = 1) {
     const s = await eventStats(ev.id);
     const days = await getEventDays(ev.id);
 
-    // ✅ Stats par jour
     const dailyStats = [];
     for (const day of days) {
       const ds = await eventStatsByDay(ev.id, day.id);
@@ -2506,7 +2523,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
       });
     }
 
-    // ✅ Vrais agents (event_agents) au lieu de scanner_agents
     const ag = await pool.query(
       `SELECT id, name, code, last_activity_at,
               CASE WHEN last_activity_at > NOW() - INTERVAL '60 seconds' THEN true ELSE false END AS online
@@ -2525,7 +2541,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
     const categories = await categoriesStats(ev.id);
     const daily = await salesByDay(ev.id);
 
-    // ✅ Invités avec pagination (10/page) + day_name
     let guests = [];
     let totalGuests = 0;
     if (ev.is_private) {
@@ -2566,21 +2581,15 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
       remaining: Math.max(s.sold - s.validated, 0),
       duplicates: s.duplicates,
       revenue: s.revenue,
-      // ✅ Views (null si privé)
       view_count: ev.is_private ? null : (ev.view_count || 0),
       show_views: !ev.is_private,
-      // Multi-jours
       days: dailyStats,
       is_multi_day: days.length > 1,
-      // Agents
       agents,
-      // Catégories + graph
       categories,
       daily,
-      // Privé
       is_private: ev.is_private || false,
       invitation_quota: ev.invitation_quota || 0,
-      // Invités (paginés)
       guests,
       total_guests: totalGuests,
       guest_page: guestPage,
@@ -2615,7 +2624,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
         </div>`;
       }).join('') || '<p>Aucune catégorie.</p>';
 
-      // Rendu serveur des invités
       const guestRowsServer = d.is_private ? d.guests.map(g => `
         <tr style="border-bottom:1px solid #e2e8f0; ${g.entered ? 'background:#f0fdf4;' : ''}">
           <td style="padding:10px;">${e(g.name)}${g.day_name ? `<br><small style="color:#8b5cf6;">📅 ${e(g.day_name)}</small>` : ''}</td>
@@ -2663,7 +2671,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
         </div>
       ` : '';
 
-      // ✅ Section multi-jours (accordéon)
       const daysSection = d.is_multi_day ? `
         <div class="card" style="margin-top:12px;">
           <h3>📅 Détail par jour (${d.days.length} jours)</h3>
@@ -2888,13 +2895,11 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
     }
   });
 
-  // ✅ Révocation : BLOQUÉE si événement public
   router.post('/organisateur/:token/revoquer/:orderId(\\d+)', async (req, res) => {
     try {
       const o = await loadOrganizerEvent(req.params.token);
       if (!o.ev) return res.status(404).json({ ok: false, error: 'Lien invalide' });
 
-      // ✅ SÉCURITÉ : révocation réservée aux événements privés uniquement
       if (!o.ev.is_private) {
         return res.status(403).json({ ok: false, error: 'Révocation impossible pour un événement public payant' });
       }
@@ -2931,14 +2936,12 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
         return res.status(404).send(msgPage('Lien invalide', ''));
       }
 
-      // ✅ Support invitation_token OU invitation_slug
       const r = await pool.query(
         `SELECT * FROM events WHERE (invitation_token = $1 OR invitation_slug = $1) AND is_private = true AND status IN ('published', 'closed')`,
         [token]);
       const ev = r.rows[0];
       if (!ev) return res.status(404).send(msgPage('Lien invalide', '<p>Ce lien n\'existe pas ou n\'est plus valide.</p>'));
 
-      // ✅ Expiration sur le DERNIER jour
       const lastDayRes = await pool.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [ev.id]);
       const lastDate = lastDayRes.rows[0]?.last || ev.event_date;
       const expTime = new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
@@ -2953,7 +2956,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
       const quota = ev.invitation_quota || 0;
       const remaining = Math.max(quota - totalInvited, 0);
 
-      // ✅ Récupérer les jours pour le formulaire
       const days = await getEventDays(ev.id);
 
       const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
@@ -2964,7 +2966,6 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
           <p style="color:#991b1b; font-weight:bold; margin:0;">🚫 Toutes les invitations ont été distribuées</p>
         </div>`;
       } else {
-        // ✅ Sélecteur de jour si multi-jours
         const daySelect = days.length > 1 ? `
           <label>Choisissez le jour *</label>
           <select name="day_id" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:12px;">
@@ -3005,7 +3006,7 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
     }
   });
 
-  // --- INSCRIPTION INVITÉ (avec day_id) ---
+  // --- INSCRIPTION INVITÉ (avec GRÂCE dans valid_until) ---
   router.post('/invitation/:token/inscrire', async (req, res) => {
     const back = (m) => res.redirect(303, `/invitation/${req.params.token}?err=${encodeURIComponent(m)}`);
     if (!(await takeRateLimit('invite_' + clientIp(req), 10, 15 * 60 * 1000))) {
@@ -3024,20 +3025,17 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
       await client.query('BEGIN');
       await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['invitation-' + req.params.token]);
 
-      // ✅ Support invitation_token OU invitation_slug
       const evRes = await client.query(
         `SELECT * FROM events WHERE (invitation_token = $1 OR invitation_slug = $1) AND is_private = true AND status IN ('published', 'closed') FOR UPDATE`,
         [req.params.token]);
       const ev = evRes.rows[0];
       if (!ev) { await client.query('ROLLBACK'); return back('Lien invalide.'); }
 
-      // Expiration sur dernier jour
       const lastDayRes = await client.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [ev.id]);
       const lastDate = lastDayRes.rows[0]?.last || ev.event_date;
       const expTime = new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
       if (Date.now() > expTime) { await client.query('ROLLBACK'); return back('Événement terminé.'); }
 
-      // ✅ Valider le jour si fourni
       let effectiveDayId = dayId;
       if (dayId) {
         const dayCheck = await client.query(
@@ -3045,21 +3043,18 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
           [dayId, ev.id]);
         if (!dayCheck.rows.length) { await client.query('ROLLBACK'); return back('Jour invalide.'); }
       } else {
-        // Si pas de day_id fourni, prendre le premier jour
         const firstDay = await client.query(`SELECT id FROM event_days WHERE event_id = $1 ORDER BY day_date ASC LIMIT 1`, [ev.id]);
         effectiveDayId = firstDay.rows[0]?.id || null;
       }
 
-      // Anti-doublon
       const existing = await client.query(
         `SELECT id FROM ticket_orders WHERE event_id = $1 AND buyer_phone = $2 AND order_type = 'invitation' LIMIT 1`,
         [ev.id, phone]);
       if (existing.rows.length) {
         await client.query('ROLLBACK');
-        return back('Ce numéro est déjà enregistré. Contactez l\'organisateur si vous n\'avez pas reçu votre QR code.');
+        return back('Ce numéro est déjà enregistré. Contactez l\'organisateur.');
       }
 
-      // Quota
       const countRes = await client.query(
         `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
         [ev.id]);
@@ -3077,11 +3072,14 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
         [orderCode, ev.id, fullName, '', phone, accessToken, effectiveDayId]);
 
       const ticketCode = 'TM-' + newCode(10);
-      // ✅ Créer le billet avec day_id + valid_until
+      // ✅ valid_until inclut la grâce horaire
       await client.query(
         `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
          SELECT $1, $2, $3, NULL, $4,
-                CASE WHEN $4 IS NOT NULL THEN (SELECT (day_date + INTERVAL '1 day')::timestamptz FROM event_days WHERE id = $4) ELSE NULL END`,
+                CASE WHEN $4 IS NOT NULL THEN (
+                  SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+                  FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $4
+                ) ELSE NULL END`,
         [orderRes.rows[0].id, ev.id, ticketCode, effectiveDayId]);
 
       await client.query('COMMIT');
