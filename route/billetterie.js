@@ -3185,16 +3185,48 @@ for (const tk of t.rows) {
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <script>
     async function downloadTicket(n) {
-      const el = document.getElementById('ticket-' + n);
-      if (!el) { alert('Ticket introuvable'); return; }
-      try {
-        const canvas = await html2canvas(el, { scale: 2, backgroundColor: null, useCORS: true });
-        const link = document.createElement('a');
-        link.download = 'invitation-trouvemoi-' + n + '.png';
-        link.href = canvas.toDataURL('image/png');
-        link.click();
-      } catch (e) { alert('Erreur. Faites une capture d\'écran.'); }
-    }
+  const el = document.getElementById('ticket-' + n);
+  if (!el) { alert('Ticket introuvable'); return; }
+
+  try {
+    const clone = el.cloneNode(true);
+    clone.style.position = 'fixed';
+    clone.style.left = '-9999px';
+    clone.style.top = '0';
+    clone.style.width = '1200px';
+    clone.style.height = '800px';
+    clone.style.aspectRatio = 'auto';
+    clone.style.transform = 'none';
+    document.body.appendChild(clone);
+
+    const imgs = clone.querySelectorAll('img');
+    await Promise.all(Array.from(imgs).map(img => {
+      if (img.complete) return Promise.resolve();
+      return new Promise(res => { img.onload = res; img.onerror = res; });
+    }));
+
+    const canvas = await html2canvas(clone, {
+      scale: 1,
+      backgroundColor: null,
+      useCORS: true,
+      allowTaint: false,
+      width: 1200,
+      height: 800
+    });
+
+    document.body.removeChild(clone);
+
+    const link = document.createElement('a');
+    link.download = 'invitation-trouvemoi-' + n + '.png';
+    link.href = canvas.toDataURL('image/png');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } catch (err) {
+    console.error('Erreur téléchargement:', err);
+    alert('Téléchargement impossible sur ce navigateur. Faites une capture d\'écran du billet.');
+  }
+}
   </script>
 `, null));
     } catch (err) {
