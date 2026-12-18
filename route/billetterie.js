@@ -3182,7 +3182,23 @@ for (const tk of t.rows) {
         ${items.join('')}
 
         <a href="/invitation/succes/${token}" class="button" style="margin-top:10px;">📥 Retrouver ma page</a>
-      </section>`, null));
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script>
+    async function downloadTicket(n) {
+      const el = document.getElementById('ticket-' + n);
+      if (!el) { alert('Ticket introuvable'); return; }
+      try {
+        const canvas = await html2canvas(el, { scale: 2, backgroundColor: null, useCORS: true });
+        const link = document.createElement('a');
+        link.download = 'invitation-trouvemoi-' + n + '.png';
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      } catch (e) { alert('Erreur. Faites une capture d\'écran.'); }
+    }
+  </script>
+`, null));
     } catch (err) {
       console.error(err);
       res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>'));
