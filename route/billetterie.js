@@ -3124,8 +3124,7 @@ for (const tk of t.rows) {
   if (o.ticket_template_url) {
     items.push(`
       <div id="ticket-${n}" style="position:relative; width:100%; max-width:600px; margin:0 auto 16px; aspect-ratio:3/2; ${used || revoked ? 'opacity:0.55;' : ''}">
-        <img src="${e(evImg(o.ticket_template_url, 1536))}" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">
-        
+      <img src="${e(evImg(o.ticket_template_url, 1536))}" crossorigin="anonymous" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">        
        <!-- Nom -->
 <div style="position:absolute; top:34%; right:8%; width:27%; height:7%; display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:bold; color:#0f172a; padding:0 6px; text-align:center; overflow:hidden;">
   ${e(o.buyer_name)}
