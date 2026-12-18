@@ -3126,26 +3126,25 @@ for (const tk of t.rows) {
       <div id="ticket-${n}" style="position:relative; width:100%; max-width:600px; margin:0 auto 16px; aspect-ratio:3/2; ${used || revoked ? 'opacity:0.55;' : ''}">
         <img src="${e(evImg(o.ticket_template_url, 1536))}" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">
         
-        <!-- Case 1: Nom -->
-        <div style="position:absolute; top:16.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; padding:0 4px; text-align:center; overflow:hidden;">
-          ${e(o.buyer_name)}
-        </div>
-        
-        <!-- Case 2: Code -->
-        <div style="position:absolute; top:30.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:bold; font-family:monospace; color:#0f172a; overflow:hidden;">
-          ${e(tk.ticket_code)}
-        </div>
-        
-        <!-- Case 3: Type d'accès + jour -->
-        <div style="position:absolute; top:45%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; overflow:hidden;">
-          ${e(typeAcces)}${o.day_name ? ' — ' + e(o.day_name) : ''}
-        </div>
-        
-        <!-- Case 4: QR code -->
-        <div style="position:absolute; bottom:8%; right:12%; width:22%; aspect-ratio:1; display:flex; align-items:center; justify-content:center;">
-          <img src="${qr}" alt="QR" style="width:100%; height:100%; object-fit:contain;">
-        </div>
-        
+       <!-- Nom -->
+<div style="position:absolute; top:34%; right:8%; width:27%; height:7%; display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:bold; color:#0f172a; padding:0 6px; text-align:center; overflow:hidden;">
+  ${e(o.buyer_name)}
+</div>
+
+<!-- Code billet -->
+<div style="position:absolute; top:48%; right:8%; width:27%; height:6%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; font-family:monospace; color:#0f172a; overflow:hidden;">
+  ${e(tk.ticket_code)}
+</div>
+
+<!-- Catégorie -->
+<div style="position:absolute; top:60%; right:8%; width:27%; height:6%; display:flex; align-items:center; justify-content:center; font-size:14px; font-weight:bold; color:#0f172a; overflow:hidden;">
+  ${e(typeAcces)}${o.day_name ? ' — ' + e(o.day_name) : ''}
+</div>
+
+<!-- QR -->
+<div style="position:absolute; bottom:8%; right:8%; width:24%; height:26%; display:flex; align-items:center; justify-content:center;">
+  <img src="${qr}" alt="QR" style="width:100%; height:100%; object-fit:contain;">
+</div>
         ${revoked ? '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-15deg); background:#dc2626; color:white; padding:8px 20px; font-size:20px; font-weight:bold; border-radius:8px;">RÉVOQUÉ</div>' : ''}
         ${used ? '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-15deg); background:#64748b; color:white; padding:8px 20px; font-size:20px; font-weight:bold; border-radius:8px;">DÉJÀ UTILISÉ</div>' : ''}
       </div>
