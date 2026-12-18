@@ -3099,13 +3099,13 @@ await client.query(
       if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
 
       const r = await pool.query(
-        `SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue,
-                d.name AS day_name, d.day_date AS day_date
-         FROM ticket_orders o 
-         JOIN events ev ON ev.id = o.event_id
-         LEFT JOIN event_days d ON d.id = o.day_id
-         WHERE o.access_token = $1 AND o.status = 'paid' AND o.order_type = 'invitation'`,
-        [token]);
+  `SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue, ev.ticket_template_url,
+          d.name AS day_name, d.day_date AS day_date
+   FROM ticket_orders o 
+   JOIN events ev ON ev.id = o.event_id
+   LEFT JOIN event_days d ON d.id = o.day_id
+   WHERE o.access_token = $1 AND o.status = 'paid' AND o.order_type = 'invitation'`,
+  [token]);
       const o = r.rows[0];
       if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune invitation trouvée.</p>'));
 
