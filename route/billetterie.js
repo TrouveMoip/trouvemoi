@@ -3110,17 +3110,64 @@ await client.query(
       if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune invitation trouvée.</p>'));
 
       const t = await pool.query(`SELECT * FROM tickets WHERE order_id = $1 ORDER BY id`, [o.id]);
-      const items = [];
-      for (const tk of t.rows) {
-        const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
-        items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${tk.status === 'used' ? 'opacity:.55;' : ''}">
-          <h3 style="margin:0 0 6px;">Votre invitation</h3>
-          ${o.day_name ? `<p style="margin:0 0 8px; font-weight:bold; color:#8b5cf6;">📅 ${e(o.day_name)} — ${new Date(o.day_date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>` : ''}
-          <img src="${qr}" alt="QR code" width="240" height="240" style="max-width:100%;height:auto;">
-          <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
-          <p style="margin:0;font-weight:bold;color:${tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p>
-        </div>`);
-      }
+const items = [];
+let n = 0;
+for (const tk of t.rows) {
+  n++;
+  const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+  const revoked = tk.is_revoked;
+  const used = tk.status === 'used';
+  const typeAcces = 'Sur invitation';
+  const dayLabel = o.day_name ? `${o.day_name} · ${new Date(o.day_date).toLocaleDateString('fr-FR', { timeZone: 'Africa/Porto-Novo', day: 'numeric', month: 'short' })}` : '';
+
+  // ✅ Si un modèle de ticket est configuré, on l'utilise
+  if (o.ticket_template_url) {
+    items.push(`
+      <div id="ticket-${n}" style="position:relative; width:100%; max-width:600px; margin:0 auto 16px; aspect-ratio:3/2; ${used || revoked ? 'opacity:0.55;' : ''}">
+        <img src="${e(evImg(o.ticket_template_url, 1536))}" alt="Ticket" style="width:100%; height:100%; border-radius:8px; display:block;">
+        
+        <!-- Case 1: Nom -->
+        <div style="position:absolute; top:16.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; padding:0 4px; text-align:center; overflow:hidden;">
+          ${e(o.buyer_name)}
+        </div>
+        
+        <!-- Case 2: Code -->
+        <div style="position:absolute; top:30.5%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:bold; font-family:monospace; color:#0f172a; overflow:hidden;">
+          ${e(tk.ticket_code)}
+        </div>
+        
+        <!-- Case 3: Type d'accès + jour -->
+        <div style="position:absolute; top:45%; right:13%; width:21%; height:5.5%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:bold; color:#0f172a; overflow:hidden;">
+          ${e(typeAcces)}${o.day_name ? ' — ' + e(o.day_name) : ''}
+        </div>
+        
+        <!-- Case 4: QR code -->
+        <div style="position:absolute; bottom:8%; right:12%; width:22%; aspect-ratio:1; display:flex; align-items:center; justify-content:center;">
+          <img src="${qr}" alt="QR" style="width:100%; height:100%; object-fit:contain;">
+        </div>
+        
+        ${revoked ? '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-15deg); background:#dc2626; color:white; padding:8px 20px; font-size:20px; font-weight:bold; border-radius:8px;">RÉVOQUÉ</div>' : ''}
+        ${used ? '<div style="position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-15deg); background:#64748b; color:white; padding:8px 20px; font-size:20px; font-weight:bold; border-radius:8px;">DÉJÀ UTILISÉ</div>' : ''}
+      </div>
+      
+      <div style="text-align:center; margin-bottom:24px;">
+        ${dayLabel ? `<p style="margin:0 0 6px; font-weight:bold; color:#8b5cf6;">📅 ${e(dayLabel)}</p>` : ''}
+        <p style="margin:6px 0; font-family:monospace; font-size:12px; color:#64748b;">${e(tk.ticket_code)}</p>
+        <p style="margin:0; font-weight:bold; color:${revoked ? '#dc2626' : used ? '#b91c1c' : '#15803d'};">${revoked ? '❌ Révoqué' : used ? '❌ Déjà utilisé' : '✅ Valide'}</p>
+        <button onclick="downloadTicket(${n})" style="margin-top:10px; padding:10px 20px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">📥 Télécharger mon invitation</button>
+      </div>
+    `);
+  } else {
+    // Version simple si aucun modèle
+    items.push(`<div class="card" style="text-align:center;margin-bottom:16px;${used || revoked ? 'opacity:.55;' : ''}">
+      <h3 style="margin:0 0 6px;">Votre invitation</h3>
+      ${o.day_name ? `<p style="margin:0 0 8px; font-weight:bold; color:#8b5cf6;">📅 ${e(o.day_name)} — ${new Date(o.day_date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>` : ''}
+      <img src="${qr}" alt="QR code" width="240" height="240" style="max-width:100%;height:auto;">
+      <p style="margin:6px 0;font-family:monospace;font-size:13px;">${e(tk.ticket_code)}</p>
+      <p style="margin:0;font-weight:bold;color:${used ? '#b91c1c' : '#15803d'};">${used ? '❌ Déjà utilisé' : '✅ Valide'}</p>
+    </div>`);
+  }
+}
 
       res.send(page("Mon invitation", `<section style="max-width:420px;margin:20px auto;text-align:center;">
         <h1 style="font-size:22px;">🎉 Inscription confirmée !</h1>
