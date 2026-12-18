@@ -3072,15 +3072,15 @@ router.post('/admin/billetterie/:id(\\d+)/agents/:aid(\\d+)/supprimer', requireA
         [orderCode, ev.id, fullName, '', phone, accessToken, effectiveDayId]);
 
       const ticketCode = 'TM-' + newCode(10);
-      // ✅ valid_until inclut la grâce horaire
-      await client.query(
-        `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
-         SELECT $1, $2, $3, NULL, $4,
-                CASE WHEN $4 IS NOT NULL THEN (
-                  SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
-                  FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $4
-                ) ELSE NULL END`,
-        [orderRes.rows[0].id, ev.id, ticketCode, effectiveDayId]);
+// ✅ valid_until inclut la grâce horaire
+await client.query(
+  `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
+   SELECT $1, $2, $3, NULL, $4::integer,
+          CASE WHEN $4::integer IS NOT NULL THEN (
+            SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+            FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $4::integer
+          ) ELSE NULL END`,
+  [orderRes.rows[0].id, ev.id, ticketCode, effectiveDayId]);
 
       await client.query('COMMIT');
       res.redirect(303, `/invitation/succes/${accessToken}`);
