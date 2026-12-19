@@ -30,8 +30,7 @@ if (!cookieToken || !submittedToken || cookieToken !== submittedToken) {
     if (!(await takeRateLimit(codeKey, 3, 15 * 60 * 1000))) return res.status(429).send(page("Trop de tentatives", "<h1>⏳ Trop de tentatives sur ce code</h1>", null));
     
     try {
-      const result = await pool.query(`SELECT id, status FROM professional_applications WHERE pro_code = $1`, [code]);
-      
+        const result = await pool.query(`SELECT id, status, password_hash, password_enabled FROM professional_applications WHERE pro_code = $1`, [code]);      
       if (!result.rows.length) {
         return res.status(401).send(page("Erreur", "<h2>Code pro incorrect.</h2><a href='/mon-espace-pro'>Réessayer</a>", null));
       }
@@ -48,7 +47,18 @@ if (!cookieToken || !submittedToken || cookieToken !== submittedToken) {
           </section>
         `, null));
       }
-
+      // 🔐 Vérifier le mot de passe si activé
+if (pro.password_enabled && pro.password_hash) {
+  const password = String(req.body.password || '');
+  if (!password) {
+    return res.status(401).send(page("Erreur", "<h2>Mot de passe requis.</h2><a href='/mon-espace-pro'>Réessayer</a>", null));
+  }
+  const bcrypt = require('bcrypt');
+  const valid = await bcrypt.compare(password, pro.password_hash);
+  if (!valid) {
+    return res.status(401).send(page("Erreur", "<h2>Mot de passe incorrect.</h2><a href='/mon-espace-pro'>Réessayer</a>", null));
+  }
+}
       if (pro.status !== 'approved') {
         return res.status(403).send(page("Compte non actif", `
           <section class="card" style="max-width: 500px; margin: 40px auto; text-align:center;">
@@ -1993,6 +2003,134 @@ router.get('/api/check-pro-password', async (req, res) => {
     res.json({ hasPassword: r.rows.length > 0 && r.rows[0].password_enabled });
   } catch (e) {
     res.json({ hasPassword: false });
+  }
+});
+  // ==========================================
+// RÉCUPÉRATION : CODE PRO + MOT DE PASSE
+// ==========================================
+router.get('/reinitialiser', async (req, res) => {
+  const step = req.query.step || 'phone';
+  const error = req.query.error ? decodeURIComponent(req.query.error) : '';
+  const success = req.query.success ? decodeURIComponent(req.query.success) : '';
+  
+  res.send(page("Récupération", `
+    <section class="card" style="max-width:460px; margin:40px auto;">
+      <h1 style="text-align:center;">🔐 Récupération de compte</h1>
+      
+      ${error ? `<div style="background:#fef2f2; border:2px solid #ef4444; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#991b1b;">❌ ${escapeHtml(error)}</strong></div>` : ''}
+      ${success ? `<div style="background:#f0fdf4; border:2px solid #10b981; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#065f46;">✅ ${escapeHtml(success)}</strong></div>` : ''}
+      
+      ${step === 'phone' ? `
+        <p style="text-align:center; font-size:14px; color:#64748b; margin-bottom:15px;">
+          Entrez votre numéro de téléphone (utilisé à l'inscription) pour recevoir un code de récupération.
+        </p>
+        <form method="POST" action="/mon-espace-pro/reinitialiser/envoyer-code">
+          <label style="font-size:13px; font-weight:bold;">Numéro de téléphone *</label>
+          <input name="phone" required maxlength="20" pattern="01[0-9]{8}" placeholder="01XXXXXXXX" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:15px; text-align:center;">
+          <button type="submit" class="button" style="width:100%;">📩 Recevoir le code par SMS</button>
+        </form>
+      ` : step === 'otp' ? `
+        <p style="text-align:center; font-size:14px; color:#64748b; margin-bottom:15px;">
+          Un code à 6 chiffres a été envoyé au <strong>${escapeHtml(req.query.phone || '')}</strong>.
+        </p>
+        <form method="POST" action="/mon-espace-pro/reinitialiser/verifier-code">
+          <input type="hidden" name="phone" value="${escapeHtml(req.query.phone || '')}">
+          <label style="font-size:13px; font-weight:bold;">Code reçu *</label>
+          <input name="otp" required maxlength="6" pattern="[0-9]{6}" placeholder="123456" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:15px; text-align:center; font-size:20px; letter-spacing:4px;">
+          <button type="submit" class="button" style="width:100%;">✅ Vérifier le code</button>
+        </form>
+      ` : step === 'result' ? `
+        <div style="background:#f0fdf4; border:2px solid #10b981; padding:20px; border-radius:12px; text-align:center;">
+          <h2 style="color:#065f46; margin-top:0;">✅ Compte retrouvé !</h2>
+          <p style="font-size:14px; color:#374151;">Votre Code Pro :</p>
+          <div style="font-size:32px; font-weight:900; font-family:monospace; color:#1e3a8a; background:white; padding:15px; border-radius:8px; letter-spacing:3px; margin:10px 0;">${escapeHtml(req.query.pro_code || '')}</div>
+          <p style="font-size:13px; color:#64748b;">Notez-le précieusement.</p>
+          <a href="/mon-espace-pro" class="button" style="margin-top:15px; width:100%;">→ Se connecter</a>
+        </div>
+      ` : ''}
+      
+      <p style="text-align:center; margin-top:20px; font-size:13px;">
+        <a href="/mon-espace-pro" style="color:#64748b;">← Retour à la connexion</a>
+      </p>
+      <p style="text-align:center; margin-top:10px; font-size:12px; color:#94a3b8;">
+        Si vous avez tout perdu (Code Pro + téléphone + email), <a href="/contact" style="color:#3b82f6;">contactez-nous</a>.
+      </p>
+    </section>
+  `, null));
+});
+
+// --- ENVOYER LE CODE OTP ---
+router.post('/reinitialiser/envoyer-code', async (req, res) => {
+  const phone = cleanBeninPhone(req.body.phone);
+  if (!phone) return res.redirect(303, '/mon-espace-pro/reinitialiser?error=' + encodeURIComponent('Numéro invalide'));
+  
+  // Rate limiting
+  if (!(await takeRateLimit('reinit_pro_' + phone, 3, 60 * 60 * 1000))) {
+    return res.redirect(303, '/mon-espace-pro/reinitialiser?error=' + encodeURIComponent('Trop de tentatives. Réessayez dans 1 heure.'));
+  }
+  
+  // Vérifier que le numéro correspond à un pro
+  const r = await pool.query(`SELECT id FROM professional_applications WHERE phone = $1 AND status = 'approved'`, [phone]);
+  if (!r.rows.length) {
+    // On ne révèle pas si le numéro existe ou pas (anti-énumération)
+    return res.redirect(303, '/mon-espace-pro/reinitialiser?step=otp&phone=' + encodeURIComponent(phone));
+  }
+  
+  // Générer et stocker l'OTP
+  const otp = crypto.randomInt(100000, 999999).toString();
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+  
+  await pool.query(
+    `INSERT INTO otp_codes (phone, code, expires_at) VALUES ($1, $2, $3)
+     ON CONFLICT (phone) DO UPDATE SET code = $2, expires_at = $3, used_at = NULL`,
+    [phone, otp, expiresAt]
+  );
+  
+  // Envoyer par SMS
+  try {
+    await sendSMS(phone, `TrouveMoi: Votre code de récupération est ${otp}. Il expire dans 10 minutes.`);
+  } catch (e) {
+    console.error('Erreur envoi OTP récupération:', e.message);
+  }
+  
+  res.redirect(303, '/mon-espace-pro/reinitialiser?step=otp&phone=' + encodeURIComponent(phone));
+});
+
+// --- VÉRIFIER LE CODE OTP ---
+router.post('/reinitialiser/verifier-code', async (req, res) => {
+  const phone = cleanBeninPhone(req.body.phone);
+  const otp = String(req.body.otp || '').trim();
+  
+  if (!phone || !/^\d{6}$/.test(otp)) {
+    return res.redirect(303, '/mon-espace-pro/reinitialiser?error=' + encodeURIComponent('Code invalide'));
+  }
+  
+  try {
+    const r = await pool.query(
+      `SELECT code FROM otp_codes WHERE phone = $1 AND expires_at > NOW() AND used_at IS NULL`,
+      [phone]
+    );
+    
+    if (!r.rows.length || r.rows[0].code !== otp) {
+      return res.redirect(303, '/mon-espace-pro/reinitialiser?step=otp&phone=' + encodeURIComponent(phone) + '&error=' + encodeURIComponent('Code incorrect ou expiré'));
+    }
+    
+    // Marquer OTP utilisé
+    await pool.query(`UPDATE otp_codes SET used_at = NOW() WHERE phone = $1`, [phone]);
+    
+    // Récupérer le Code Pro
+    const proRes = await pool.query(`SELECT pro_code FROM professional_applications WHERE phone = $1 AND status = 'approved'`, [phone]);
+    if (!proRes.rows.length) {
+      return res.redirect(303, '/mon-espace-pro/reinitialiser?error=' + encodeURIComponent('Aucun compte trouvé'));
+    }
+    
+    const proCode = proRes.rows[0].pro_code;
+    
+    // Proposer aussi de réinitialiser le mot de passe
+    res.redirect(303, '/mon-espace-pro/reinitialiser?step=result&pro_code=' + encodeURIComponent(proCode) + '&phone=' + encodeURIComponent(phone));
+  } catch (e) {
+    console.error('Erreur vérif OTP:', e.message);
+    res.redirect(303, '/mon-espace-pro/reinitialiser?error=' + encodeURIComponent('Erreur technique'));
   }
 });
   return router;
