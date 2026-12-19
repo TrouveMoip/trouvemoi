@@ -706,7 +706,29 @@ if (status === "rejected") {
       res.status(500).send("Erreur: " + e.message);
     }
   });
-
+  // ==========================================
+// RÉINITIALISATION MOT DE PASSE PRO (Fallback admin)
+// ==========================================
+router.post("/pros/:id/reset-password", requireAdmin, verifyCsrf, async (req, res) => {
+  const proId = parseInt(req.params.id, 10);
+  
+  // Vérifier que c'est bien un super admin
+  if (req.adminSession?.role !== 'super_admin') {
+    return res.status(403).send(page("Accès refusé", "<section class='card'><h2>Accès refusé</h2><p>Réservé au Super Administrateur.</p></section>", null));
+  }
+  
+  try {
+    await pool.query(
+      `UPDATE professional_applications SET password_hash = NULL, password_enabled = false WHERE id = $1`,
+      [proId]
+    );
+    await logAdminAction('pro_password_reset_admin', 'pro', proId, `[Par: ${req.adminSession.email}] Mot de passe supprimé (fallback)`);
+    res.redirect(303, "/admin/candidatures");
+  } catch (e) {
+    console.error("Erreur reset password pro:", e.message);
+    res.redirect(303, "/admin/candidatures");
+  }
+});
   router.post("/candidatures/:id/abonnement", requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
     const id = Number(req.params.id);
     try {
