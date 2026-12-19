@@ -1691,6 +1691,17 @@ app.post("/api/send-otp", express.json(), async (req, res) => {
     return res.status(500).json({ ok: false, error: "Erreur lors de l'envoi du code." });
   }
 });
+// --- API : Vérifier si un pro a un mot de passe activé ---
+app.get("/api/check-pro-password", async (req, res) => {
+  const code = String(req.query.code || '').trim().toUpperCase();
+  if (!code || code.length < 10) return res.json({ hasPassword: false });
+  try {
+    const r = await pool.query(`SELECT password_enabled FROM professional_applications WHERE pro_code = $1`, [code]);
+    res.json({ hasPassword: r.rows.length > 0 && r.rows[0].password_enabled });
+  } catch (e) {
+    res.json({ hasPassword: false });
+  }
+});
 
 // --- 2. ROUTE POUR VÉRIFIER LES DOUBLONS (NPI ET TELEPHONE) ---
 app.post("/api/check-doublon", express.json(), async (req, res) => {
