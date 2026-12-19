@@ -81,10 +81,37 @@ router.post("/logout", async (req, res) => {
       <section class="card" style="max-width: 500px; margin: 40px auto;">
         <h1 style="text-align: center;">Espace pro</h1>
         <form action="/mon-espace-pro/login" method="POST">
-          <label>Code pro</label>
-          <input name="pro_code" required maxlength="10" placeholder="TM12345678" style="text-transform:uppercase; text-align:center; font-size:20px;">
-          <button type="submit" style="width: 100%;">Se connecter</button>
-        </form>
+  <label>Code pro</label>
+  <input name="pro_code" id="login_pro_code" required maxlength="10" placeholder="TM12345678" style="text-transform:uppercase; text-align:center; font-size:20px;" oninput="checkPasswordField()">
+  
+  <div id="password_field" style="display:none;">
+    <label>Mot de passe</label>
+    <input name="password" type="password" id="login_password" placeholder="Votre mot de passe" style="text-align:center; font-size:16px;">
+  </div>
+  
+  <button type="submit" style="width: 100%;">Se connecter</button>
+</form>
+
+<script>
+  async function checkPasswordField() {
+    const code = document.getElementById('login_pro_code').value.trim().toUpperCase();
+    const field = document.getElementById('password_field');
+    
+    if (code.length < 10) {
+      field.style.display = 'none';
+      return;
+    }
+    
+    try {
+      const res = await fetch('/api/check-pro-password?code=' + encodeURIComponent(code));
+      const data = await res.json();
+      field.style.display = data.hasPassword ? 'block' : 'none';
+      if (!data.hasPassword) document.getElementById('login_password').value = '';
+    } catch (e) {
+      field.style.display = 'none';
+    }
+  }
+</script>
         <div style="text-align:center; margin-top:20px;">
           <a href="/mon-espace-pro/reinitialiser" style="color:#ef4444; font-size:14px; text-decoration:none;">🔐 Code perdu ?</a>
         </div>
@@ -1956,6 +1983,17 @@ router.post('/securite/desactiver', async (req, res) => {
   await logAdminAction('pro_password_disabled', 'pro', pro.id, `[Pro #${pro.id}] Mot de passe désactivé`);
   
   res.redirect(303, '/mon-espace-pro/securite?success=' + encodeURIComponent('Mot de passe désactivé'));
+});
+  // --- API : Vérifier si un pro a un mot de passe ---
+router.get('/api/check-pro-password', async (req, res) => {
+  const code = String(req.query.code || '').trim().toUpperCase();
+  if (!code || code.length < 10) return res.json({ hasPassword: false });
+  try {
+    const r = await pool.query(`SELECT password_enabled FROM professional_applications WHERE pro_code = $1`, [code]);
+    res.json({ hasPassword: r.rows.length > 0 && r.rows[0].password_enabled });
+  } catch (e) {
+    res.json({ hasPassword: false });
+  }
 });
   return router;
 };
