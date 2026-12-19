@@ -2833,12 +2833,6 @@ router.get('/admin/billetterie/:id(\\d+)/participants-jour/:dayId(\\d+).csv', re
 });
   // ==========================================
   // SESSIONS : Guichet & Superviseur
-  // ==========================================
-  const CASH_COOKIE = 'tm_cash_agent';
-  const CASH_DURATION_MS = 8 * 60 * 60 * 1000; // 8h
-  const SUP_COOKIE = 'tm_supervisor';
-  const SUP_DURATION_MS = 12 * 60 * 60 * 1000; // 12h
-
   async function getCashAgent(req) {
     const raw = (() => {
       for (const item of (req.headers.cookie || '').split(';')) {
