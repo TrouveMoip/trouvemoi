@@ -617,7 +617,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
   const id = Number(req.params.id);
   try {
     const r = await pool.query(
-      `UPDATE professional_applications SET assigned_to = $1, assigned_at = NOW() WHERE id = $2 AND (assigned_to IS NULL OR assigned_to = $1)`,
+      `UPDATE professional_applications SET assigned_to = $1, assigned_at = NOW() WHERE id = $2 AND (assigned_to IS NULL OR assigned_to = $1)`, 
       [req.adminSession.adminId, id]
     );
     if (r.rowCount) await logAdminAction("dossier_pris_en_charge", "pro", id, `[Par: ${req.adminSession.email}]`);
