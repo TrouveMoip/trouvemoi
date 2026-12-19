@@ -3003,11 +3003,93 @@ async function startServer() {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_favorites_pro ON client_favorites(pro_id, visitor_id)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at DESC)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_homepage ON professional_applications(status, subscription_status, created_at DESC)`);
+    // ═══════════════════════════════════════════════════════════════
+// NOUVELLES MIGRATIONS — Templates par catégorie + guichet + superviseur
+// ═══════════════════════════════════════════════════════════════
+
+// Template par catégorie
+await pool.query(`ALTER TABLE ticket_categories ADD COLUMN IF NOT EXISTS template_url TEXT`);
+await pool.query(`ALTER TABLE event_days ADD COLUMN IF NOT EXISTS template_url TEXT`);
+
+// Activités par jour + quota par jour
+await pool.query(`ALTER TABLE event_days ADD COLUMN IF NOT EXISTS schedule TEXT`);
+await pool.query(`ALTER TABLE event_days ADD COLUMN IF NOT EXISTS invitation_quota INTEGER DEFAULT 0`);
+
+// Migration : copier le quota global vers les jours existants
+await pool.query(`
+  UPDATE event_days d
+  SET invitation_quota = e.invitation_quota
+  FROM events e
+  WHERE d.event_id = e.id 
+    AND (d.invitation_quota IS NULL OR d.invitation_quota = 0)
+    AND e.invitation_quota > 0
+`);
+
+// Migration : day_id sur scan_logs (pour les scans legacy)
+await pool.query(`
+  UPDATE scan_logs sl
+  SET day_id = t.day_id
+  FROM tickets t
+  WHERE sl.ticket_id = t.id 
+    AND sl.day_id IS NULL 
+    AND t.day_id IS NOT NULL
+`);
+
+// Guichet fermé (cash register)
+await pool.query(`CREATE TABLE IF NOT EXISTS event_cash_agents (
+  id SERIAL PRIMARY KEY,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  name VARCHAR(150) NOT NULL,
+  password_hash TEXT NOT NULL,
+  is_active BOOLEAN DEFAULT true,
+  session_token_hash VARCHAR(64),
+  session_expires_at TIMESTAMP,
+  last_activity_at TIMESTAMP,
+  created_by INTEGER REFERENCES admin_users(id),
+  created_at TIMESTAMP DEFAULT NOW()
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_cash_agents_event ON event_cash_agents(event_id)`);
+
+// Superviseur (super-agent)
+await pool.query(`CREATE TABLE IF NOT EXISTS event_supervisors (
+  id SERIAL PRIMARY KEY,
+  event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  name VARCHAR(150) NOT NULL,
+  code VARCHAR(20) UNIQUE NOT NULL,
+  is_active BOOLEAN DEFAULT true,
+  session_token_hash VARCHAR(64),
+  session_expires_at TIMESTAMP,
+  last_activity_at TIMESTAMP,
+  created_by INTEGER REFERENCES admin_users(id),
+  created_at TIMESTAMP DEFAULT NOW()
+)`);
+await pool.query(`CREATE INDEX IF NOT EXISTS idx_supervisors_event ON event_supervisors(event_id)`);
+
+// Suivi paiement cash
+await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(30) DEFAULT 'kkiapay'`);
+await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS cash_agent_id INTEGER REFERENCES event_cash_agents(id) ON DELETE SET NULL`);
+await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS cash_reference VARCHAR(30)`);
+
+console.log("✅ Migrations templates par catégorie + guichet + superviseur prêtes");
 
     // ═══════════════════════════════════════════════════════════════
     // PHASE H — FIN
     // ═══════════════════════════════════════════════════════════════
     console.log("✅ Base de données connectée");
+    // ✅ Cleanup des commandes pending expirées (toutes les 5 min)
+setInterval(async () => {
+  try {
+    const res = await pool.query(`
+      UPDATE ticket_orders 
+      SET status = 'expired' 
+      WHERE status = 'pending' 
+        AND created_at < NOW() - INTERVAL '20 minutes'
+    `);
+    if (res.rowCount > 0) console.log(`🧹 ${res.rowCount} commande(s) pending expirée(s)`);
+  } catch (e) { console.error('cleanup pending:', e.message); }
+}, 5 * 60 * 1000);
+
+console.log("✅ Cron cleanup pending activé (5 min)");
     app.listen(PORT, "0.0.0.0", () => { console.log(`🚀 TrouveMoi démarré sur le port ${PORT}.`); });
   } catch (error) { console.error("❌ Erreur au démarrage :", error); process.exit(1); }
 }
