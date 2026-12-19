@@ -583,9 +583,20 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
               </div>
             </div>
 
-            <div style="margin-top:15px; padding-top:15px; border-top:1px dashed #e2e8f0;">
-              ${actionButtons}
-            </div>
+           <div style="margin-top:15px; padding-top:15px; border-top:1px dashed #e2e8f0;">
+  ${actionButtons}
+  
+  ${c.status === 'approved' ? `
+  <div style="background:#fef3c7; padding:15px; border-radius:8px; margin-top:15px; border-left:4px solid #f59e0b;">
+    <h3 style="margin:0 0 8px;">🔐 Actions de secours</h3>
+    <p style="font-size:12px; color:#92400e; margin-bottom:10px;">À utiliser si le pro a perdu son mot de passe (fallback).</p>
+    <form method="POST" action="/admin/pros/${c.id}/reset-password" style="display:inline;">
+      <input type="hidden" name="csrfToken" value="${csrf}">
+      <button type="submit" class="warning" onclick="return confirm('Supprimer le mot de passe du pro ?');">🔓 Supprimer le mot de passe</button>
+    </form>
+  </div>
+  ` : ''}
+</div>
           </div>
         </details>
       `;
