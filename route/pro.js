@@ -1820,5 +1820,142 @@ router.get('/solde', async (req, res) => {
     </script>
   `, pro));
 });
+
+  // ==========================================
+// SÉCURITÉ : MOT DE PASSE OPTIONNEL
+// ==========================================
+router.get('/securite', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  const hasPassword = !!pro.password_hash;
+  const success = req.query.success ? decodeURIComponent(req.query.success) : '';
+  const error = req.query.error ? decodeURIComponent(req.query.error) : '';
+  
+  res.send(page("Sécurité", `
+    <section class="card" style="max-width:600px; margin:20px auto;">
+      <h1 style="text-align:center;">🔐 Sécurité de mon compte</h1>
+      
+      ${success ? `<div style="background:#f0fdf4; border:2px solid #10b981; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#065f46;">✅ ${escapeHtml(success)}</strong></div>` : ''}
+      ${error ? `<div style="background:#fef2f2; border:2px solid #ef4444; padding:15px; border-radius:10px; margin-bottom:15px; text-align:center;"><strong style="color:#991b1b;">❌ ${escapeHtml(error)}</strong></div>` : ''}
+      
+      <div style="background:#eff6ff; padding:15px; border-radius:10px; margin-bottom:20px;">
+        <p style="margin:0; font-size:14px; color:#1e40af;">
+          <strong>Votre Code Pro :</strong> <code style="background:#1e293b; color:#fbbf24; padding:4px 10px; border-radius:6px; font-size:15px;">${escapeHtml(pro.pro_code || 'N/A')}</code>
+        </p>
+        <p style="margin:8px 0 0; font-size:12px; color:#3b82f6;">
+          C'est votre identifiant principal. Ne le partagez avec personne.
+        </p>
+      </div>
+      
+      ${hasPassword ? `
+        <div style="background:#f0fdf4; padding:15px; border-radius:10px; margin-bottom:20px; border-left:4px solid #10b981;">
+          <p style="margin:0; font-size:14px; color:#065f46;">
+            ✅ <strong>Mot de passe activé</strong> — Votre compte est protégé par un mot de passe.
+          </p>
+        </div>
+        
+        <form method="POST" action="/mon-espace-pro/securite/desactiver" style="margin-bottom:20px;">
+          <button type="submit" class="danger" style="width:100%;" onclick="return confirm('Désactiver le mot de passe ? Vous vous connecterez uniquement avec votre Code Pro.');">
+            🔓 Désactiver le mot de passe
+          </button>
+        </form>
+        
+        <h3 style="margin-top:20px;">🔑 Modifier le mot de passe</h3>
+        <form method="POST" action="/mon-espace-pro/securite/modifier">
+          <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Mot de passe actuel</label>
+          <input type="password" name="current_password" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
+          
+          <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Nouveau mot de passe (min 8 caractères)</label>
+          <input type="password" name="new_password" required minlength="8" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
+          
+          <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Confirmer le nouveau mot de passe</label>
+          <input type="password" name="confirm_password" required minlength="8" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
+          
+          <button type="submit" class="button" style="width:100%;">💾 Modifier le mot de passe</button>
+        </form>
+      ` : `
+        <div style="background:#fffbeb; padding:15px; border-radius:10px; margin-bottom:20px; border-left:4px solid #f59e0b;">
+          <p style="margin:0; font-size:14px; color:#92400e;">
+            ⚠️ <strong>Aucun mot de passe configuré</strong> — Votre compte est protégé uniquement par votre Code Pro.
+          </p>
+          <p style="margin:8px 0 0; font-size:12px; color:#78350f;">
+            Pour renforcer la sécurité, définissez un mot de passe. Vous devrez alors saisir Code Pro + Mot de passe pour vous connecter.
+          </p>
+        </div>
+        
+        <h3>🔒 Définir un mot de passe</h3>
+        <form method="POST" action="/mon-espace-pro/securite/activer">
+          <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Mot de passe (min 8 caractères)</label>
+          <input type="password" name="password" required minlength="8" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
+          
+          <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Confirmer le mot de passe</label>
+          <input type="password" name="confirm" required minlength="8" style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
+          
+          <button type="submit" class="button success" style="width:100%;">🔐 Activer le mot de passe</button>
+        </form>
+      `}
+      
+      <p style="text-align:center; margin-top:20px;"><a href="/mon-espace-pro" style="color:#64748b;">← Retour à mon espace</a></p>
+    </section>
+  `, pro));
+});
+
+// --- ACTIVER LE MOT DE PASSE ---
+router.post('/securite/activer', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  const password = String(req.body.password || '');
+  const confirm = String(req.body.confirm || '');
+  
+  if (password.length < 8) return res.redirect(303, '/mon-espace-pro/securite?error=' + encodeURIComponent('Mot de passe trop court (min 8 caractères)'));
+  if (password !== confirm) return res.redirect(303, '/mon-espace-pro/securite?error=' + encodeURIComponent('Les mots de passe ne correspondent pas'));
+  
+  const bcrypt = require('bcrypt');
+  const hash = await bcrypt.hash(password, 12);
+  
+  await pool.query(`UPDATE professional_applications SET password_hash = $1, password_enabled = true WHERE id = $2`, [hash, pro.id]);
+  await logAdminAction('pro_password_enabled', 'pro', pro.id, `[Pro #${pro.id}] Mot de passe activé`);
+  
+  res.redirect(303, '/mon-espace-pro/securite?success=' + encodeURIComponent('Mot de passe activé avec succès'));
+});
+
+// --- MODIFIER LE MOT DE PASSE ---
+router.post('/securite/modifier', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  const current = String(req.body.current_password || '');
+  const newPass = String(req.body.new_password || '');
+  const confirm = String(req.body.confirm_password || '');
+  
+  const bcrypt = require('bcrypt');
+  const valid = await bcrypt.compare(current, pro.password_hash);
+  if (!valid) return res.redirect(303, '/mon-espace-pro/securite?error=' + encodeURIComponent('Mot de passe actuel incorrect'));
+  
+  if (newPass.length < 8) return res.redirect(303, '/mon-espace-pro/securite?error=' + encodeURIComponent('Nouveau mot de passe trop court'));
+  if (newPass !== confirm) return res.redirect(303, '/mon-espace-pro/securite?error=' + encodeURIComponent('Les mots de passe ne correspondent pas'));
+  
+  const hash = await bcrypt.hash(newPass, 12);
+  await pool.query(`UPDATE professional_applications SET password_hash = $1 WHERE id = $2`, [hash, pro.id]);
+  
+  res.redirect(303, '/mon-espace-pro/securite?success=' + encodeURIComponent('Mot de passe modifié'));
+});
+
+// --- DÉSACTIVER LE MOT DE PASSE ---
+router.post('/securite/desactiver', async (req, res) => {
+  const connected = await getConnectedPro(req);
+  if (!connected) return res.redirect(303, '/mon-espace-pro');
+  const pro = connected.pro;
+  
+  await pool.query(`UPDATE professional_applications SET password_hash = NULL, password_enabled = false WHERE id = $1`, [pro.id]);
+  await logAdminAction('pro_password_disabled', 'pro', pro.id, `[Pro #${pro.id}] Mot de passe désactivé`);
+  
+  res.redirect(303, '/mon-espace-pro/securite?success=' + encodeURIComponent('Mot de passe désactivé'));
+});
   return router;
 };
