@@ -3048,7 +3048,8 @@ await pool.query(`CREATE TABLE IF NOT EXISTS event_cash_agents (
   created_by INTEGER REFERENCES admin_users(id),
   created_at TIMESTAMP DEFAULT NOW()
 )`);
-await pool.query(`CREATE INDEX IF NOT EXISTS idx_cash_agents_event ON event_cash_agents(event_id)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_cash_agents_event ON event_cash_agents(event_id)`);
+    await pool.query(`ALTER TABLE event_cash_agents ADD COLUMN IF NOT EXISTS code VARCHAR(20) UNIQUE`);
 
 // Superviseur (super-agent)
 await pool.query(`CREATE TABLE IF NOT EXISTS event_supervisors (
