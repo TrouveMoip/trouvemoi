@@ -3776,7 +3776,765 @@ router.get('/admin/billetterie/:id(\\d+)/participants-jour/:dayId(\\d+).csv', re
   });
 
   // ==========================================
-  // CLÔTURE DU MODULE
-  // ==========================================
+// ORGANISATEUR (lien secret ou slug, expire 48h après le dernier jour)
+// ==========================================
+async function loadOrganizerEvent(token) {
+  const t = String(token);
+  if (!/^[A-F0-9]{48}$/.test(t) && !/^[a-z0-9-]{4,40}$/.test(t)) return { code: 404 };
+  const r = await pool.query(
+    `SELECT * FROM events WHERE organizer_token = $1 OR organizer_slug = $1`,
+    [t]);
+  const ev = r.rows[0];
+  if (!ev) return { code: 404 };
+
+  const lastDayRes = await pool.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [ev.id]);
+  const lastDate = lastDayRes.rows[0]?.last || ev.event_date;
+  if (Date.now() > new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000) return { code: 410 };
+  return { ev };
+}
+
+async function categoriesStats(eventId) {
+  const r = await pool.query(`
+    SELECT id, name, price, quantity_total, quantity_sold, color, day_id, template_url
+    FROM ticket_categories WHERE event_id = $1 ORDER BY day_id NULLS LAST, display_order, id
+  `, [eventId]);
+  return r.rows;
+}
+
+async function salesByDay(eventId) {
+  const r = await pool.query(`
+    SELECT TO_CHAR(paid_at, 'YYYY-MM-DD') AS day, 
+           SUM(quantity)::int AS tickets, 
+           SUM(amount)::int AS revenue
+    FROM ticket_orders 
+    WHERE event_id = $1 AND status = 'paid'
+    GROUP BY day ORDER BY day
+  `, [eventId]);
+  return r.rows;
+}
+
+async function organizerData(ev, guestPage = 1) {
+  const s = await eventStats(ev.id);
+  const days = await getEventDays(ev.id);
+
+  const dailyStats = [];
+  for (const day of days) {
+    const ds = await eventStatsByDay(ev.id, day.id);
+    const catsRes = await pool.query(
+      `SELECT id, name, price, quantity_total, quantity_sold, color
+       FROM ticket_categories WHERE event_id = $1 AND day_id = $2 ORDER BY display_order, id`,
+      [ev.id, day.id]);
+    const agentsRes = await pool.query(
+      `SELECT DISTINCT agent_code, agent_name
+       FROM scan_logs WHERE event_id = $1 AND day_id = $2 AND result = 'valid'
+       ORDER BY agent_code`,
+      [ev.id, day.id]);
+    dailyStats.push({
+      id: day.id,
+      day_date: day.day_date,
+      name: day.name || 'Jour',
+      sold: ds.sold,
+      validated: ds.validated,
+      remaining: Math.max(ds.sold - ds.validated, 0),
+      duplicates: ds.duplicates,
+      revenue: ds.revenue,
+      categories: catsRes.rows,
+      agents: agentsRes.rows
+    });
+  }
+
+  const ag = await pool.query(
+    `SELECT id, name, code, last_activity_at,
+            CASE WHEN last_activity_at > NOW() - INTERVAL '60 seconds' THEN true ELSE false END AS online
+     FROM event_agents
+     WHERE event_id = $1 AND is_active = true
+     ORDER BY id ASC`,
+    [ev.id]);
+  const agents = ag.rows.map(a => ({
+    id: a.id, name: a.name || 'Agent', code: a.code,
+    online: a.online, last_activity_at: a.last_activity_at
+  }));
+
+  const categories = await categoriesStats(ev.id);
+  const daily = await salesByDay(ev.id);
+
+  let guests = [];
+  let totalGuests = 0;
+  if (ev.is_private) {
+    const limit = GUESTS_PER_PAGE;
+    const offset = (guestPage - 1) * limit;
+    const countRes = await pool.query(
+      `SELECT COUNT(*)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
+      [ev.id]);
+    totalGuests = countRes.rows[0].n;
+
+    const gRes = await pool.query(`
+      SELECT o.id, o.buyer_name, o.buyer_phone, o.order_code, o.created_at, o.day_id,
+             d.name AS day_name,
+             (SELECT COUNT(*)::int FROM tickets t WHERE t.order_id = o.id AND t.status = 'used') AS used_count,
+             EXISTS(SELECT 1 FROM tickets t WHERE t.order_id = o.id AND t.is_revoked = true) AS is_revoked
+      FROM ticket_orders o
+      LEFT JOIN event_days d ON d.id = o.day_id
+      WHERE o.event_id = $1 AND o.order_type = 'invitation'
+      ORDER BY o.created_at DESC
+      LIMIT $2 OFFSET $3
+    `, [ev.id, limit, offset]);
+
+    guests = gRes.rows.map(g => ({
+      id: g.id, name: g.buyer_name, phone: g.buyer_phone,
+      order_code: g.order_code, invited_at: g.created_at,
+      entered: g.used_count > 0, is_revoked: g.is_revoked || false,
+      day_name: g.day_name
+    }));
+  }
+
+  return {
+    sold: s.sold, validated: s.validated,
+    remaining: Math.max(s.sold - s.validated, 0),
+    duplicates: s.duplicates, revenue: s.revenue,
+    view_count: ev.is_private ? null : (ev.view_count || 0),
+    show_views: !ev.is_private,
+    days: dailyStats, is_multi_day: days.length > 1,
+    agents, categories, daily,
+    is_private: ev.is_private || false,
+    invitation_quota: ev.invitation_quota || 0,
+    guests, total_guests: totalGuests,
+    guest_page: guestPage,
+    guest_pages: Math.max(1, Math.ceil(totalGuests / GUESTS_PER_PAGE))
+  };
+}
+
+router.get('/organisateur/:token', async (req, res) => {
+  noStore(res);
+  try {
+    const o = await loadOrganizerEvent(req.params.token);
+    if (o.code === 410) return res.status(410).send(msgPage('Lien expiré', '<p>Ce lien n\'est plus valide.</p>'));
+    if (!o.ev) return res.status(404).send(msgPage('Lien invalide', ''));
+    const ev = o.ev;
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const d = await organizerData(ev, page);
+    const box = (id, label, val, color) => `<div class="card" style="text-align:center;"><div id="${id}" style="font-size:38px;font-weight:bold;color:${color};">${val}</div><div style="font-size:14px;">${label}</div></div>`;
+
+    const catRows = d.categories.map(c => {
+      const sold = c.quantity_sold;
+      const total = c.quantity_total;
+      const remaining = Math.max(total - sold, 0);
+      const percent = total > 0 ? Math.round((sold / total) * 100) : 0;
+      return `<div style="border:2px solid ${e(c.color)}; border-radius:10px; padding:12px; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+          <strong>${e(c.name)}</strong>
+          <span>${sold}/${total} · ${remaining} restant(s)</span>
+        </div>
+        <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden;">
+          <div style="width:${percent}%; height:100%; background:linear-gradient(90deg, #10b981, #059669);"></div>
+        </div>
+      </div>`;
+    }).join('') || '<p>Aucune catégorie.</p>';
+
+    const guestRowsServer = d.is_private ? d.guests.map(g => `
+      <tr style="border-bottom:1px solid #e2e8f0; ${g.entered ? 'background:#f0fdf4;' : ''}">
+        <td style="padding:10px;">${e(g.name)}${g.day_name ? `<br><small style="color:#8b5cf6;">📅 ${e(g.day_name)}</small>` : ''}</td>
+        <td style="padding:10px; font-family:monospace; font-size:13px;">${e(g.phone)}</td>
+        <td style="padding:10px;">${e(g.order_code)}</td>
+        <td style="padding:10px; font-weight:bold; color:${g.entered ? '#16a34a' : g.is_revoked ? '#ef4444' : '#64748b'};">
+          ${g.is_revoked ? '🚫 Révoqué' : g.entered ? '✅ Entré' : '⏳ Pas encore entré'}
+        </td>
+        <td style="padding:10px;">${g.entered ? '—' : g.is_revoked ? '—' : '⏳'}</td>
+      </tr>
+    `).join('') : '';
+
+    const privateSection = d.is_private ? `
+      <div class="card" style="margin-top:12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0;">🎟️ Invitations</h3>
+          <span style="font-size:20px; font-weight:bold; color:#8b5cf6;">
+            <span id="guestCount">${d.total_guests}</span> / ${d.invitation_quota}
+          </span>
+        </div>
+        <div style="background:#e2e8f0; border-radius:20px; height:12px; overflow:hidden; margin-bottom:15px;">
+          <div id="guestProgress" style="width:${d.invitation_quota > 0 ? Math.round((d.total_guests / d.invitation_quota) * 100) : 0}%; height:100%; background:linear-gradient(90deg, #8b5cf6, #7c3aed);"></div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; font-size:13px; border-collapse:collapse;">
+            <thead>
+              <tr style="background:#f8fafc;">
+                <th style="padding:10px; text-align:left;">Invité</th>
+                <th style="padding:10px; text-align:left;">Téléphone</th>
+                <th style="padding:10px; text-align:left;">Code</th>
+                <th style="padding:10px; text-align:left;">Statut</th>
+                <th style="padding:10px; text-align:left;">Action</th>
+              </tr>
+            </thead>
+            <tbody id="guestList">
+              ${guestRowsServer || '<tr><td colspan="5" style="padding:15px; text-align:center; color:#64748b;">Aucun invité.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div id="pagination" style="display:flex; justify-content:center; align-items:center; gap:10px; margin-top:15px;">
+          <button type="button" onclick="changePage(-1)" id="prevPage" style="padding:8px 16px; border-radius:8px; background:#f1f5f9; border:1px solid #e2e8f0; cursor:pointer; font-weight:bold;">← Précédent</button>
+          <span id="pageIndicator">Page ${d.guest_page} / ${d.guest_pages}</span>
+          <button type="button" onclick="changePage(1)" id="nextPage" style="padding:8px 16px; border-radius:8px; background:#f1f5f9; border:1px solid #e2e8f0; cursor:pointer; font-weight:bold;">Suivant →</button>
+        </div>
+      </div>
+    ` : '';
+
+    const daysSection = d.is_multi_day ? `
+      <div class="card" style="margin-top:12px;">
+        <h3>📅 Détail par jour (${d.days.length} jours)</h3>
+        ${d.days.map((day, i) => `
+          <details style="border:2px solid #8b5cf6; border-radius:12px; padding:15px; margin-bottom:12px;">
+            <summary style="cursor:pointer; font-weight:bold; font-size:15px;">
+              <span style="color:#8b5cf6;">${e(day.name)}</span>
+              <span style="font-size:12px; color:#64748b; font-weight:normal;"> — ${new Date(day.day_date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+              <span style="float:right; font-size:12px; color:#64748b;">🎟️ ${day.sold} · ✅ ${day.validated} · 💰 ${e(fmtMoney(day.revenue))}</span>
+            </summary>
+            <div style="margin-top:12px;">
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+                <div style="background:#eff6ff; padding:12px; border-radius:8px; text-align:center;">
+                  <div style="font-size:24px; font-weight:bold; color:#1d4ed8;">${day.sold}</div>
+                  <div style="font-size:12px; color:#64748b;">Vendus</div>
+                </div>
+                <div style="background:#f0fdf4; padding:12px; border-radius:8px; text-align:center;">
+                  <div style="font-size:24px; font-weight:bold; color:#16a34a;">${day.validated}</div>
+                  <div style="font-size:12px; color:#64748b;">Entrées</div>
+                </div>
+                <div style="background:#fef3c7; padding:12px; border-radius:8px; text-align:center;">
+                  <div style="font-size:24px; font-weight:bold; color:#f59e0b;">${day.remaining}</div>
+                  <div style="font-size:12px; color:#64748b;">Restant</div>
+                </div>
+                <div style="background:#fef2f2; padding:12px; border-radius:8px; text-align:center;">
+                  <div style="font-size:24px; font-weight:bold; color:#dc2626;">${day.duplicates}</div>
+                  <div style="font-size:12px; color:#64748b;">Doublons</div>
+                </div>
+              </div>
+              ${day.categories.length ? `
+                <h4 style="margin-bottom:8px;">🎟️ Catégories</h4>
+                ${day.categories.map(c => {
+                  const pct = c.quantity_total > 0 ? Math.round((c.quantity_sold / c.quantity_total) * 100) : 0;
+                  const rem = Math.max(c.quantity_total - c.quantity_sold, 0);
+                  return `<div style="border:2px solid ${e(c.color)}; border-radius:8px; padding:10px; margin-bottom:8px;">
+                    <div style="display:flex; justify-content:space-between;">
+                      <strong>${e(c.name)}</strong>
+                      <span>${c.quantity_sold}/${c.quantity_total} · ${rem} restant(s)</span>
+                    </div>
+                    <div style="background:#e2e8f0; border-radius:20px; height:8px; overflow:hidden; margin-top:6px;">
+                      <div style="width:${pct}%; height:100%; background:${e(c.color)};"></div>
+                    </div>
+                  </div>`;
+                }).join('')}
+              ` : ''}
+              ${day.agents.length ? `
+                <h4 style="margin-top:12px; margin-bottom:8px;">👤 Agents ayant scanné</h4>
+                ${day.agents.map(a => `<span style="background:#f1f5f9; padding:4px 10px; border-radius:12px; margin-right:6px; font-size:12px; display:inline-block; margin-bottom:4px;">${e(a.agent_name || a.agent_code)}</span>`).join('')}
+              ` : ''}
+            </div>
+          </details>
+        `).join('')}
+      </div>
+    ` : '';
+
+    res.send(page("Suivi de l'événement", `<section style="max-width:640px;margin:20px auto;">
+      <h1 style="font-size:22px;">📊 ${e(ev.name)} ${d.is_private ? '🔒' : ''}</h1>
+      <p>📅 ${d.is_multi_day ? `${d.days.length} jours` : fmtDate(ev.event_date)} · 📍 ${e(ev.venue)}</p>
+
+      <div style="display:grid; grid-template-columns:repeat(${d.show_views ? 3 : 2}, 1fr); gap:12px;">
+        ${d.show_views ? box('views', '👁️ Vues', d.view_count, '#0ea5e9') : ''}
+        ${box('sold', d.is_private ? '🎟️ Invitations' : '🎟️ Billets vendus', d.sold, '#1d4ed8')}
+        ${box('validated', '✅ Entrées validées', d.validated, '#16a34a')}
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px;">
+        ${box('remaining', '⏳ Restant à entrer', d.remaining, '#f59e0b')}
+        ${box('duplicates', '❌ Doublons', d.duplicates, '#dc2626')}
+      </div>
+
+      ${daysSection}
+      ${privateSection}
+
+      ${!d.is_private && !d.is_multi_day ? `
+        <div class="card" style="margin-top:12px;">
+          <h3>🎟️ Détail par catégorie</h3>
+          ${catRows}
+        </div>
+      ` : ''}
+
+      <div class="card" style="margin-top:12px;">
+        <h3>📈 Évolution des ventes (par jour)</h3>
+        <canvas id="salesChart" style="max-height:280px;"></canvas>
+      </div>
+
+      <div class="card" style="margin-top:12px;">
+        <strong>👤 Agents de scan</strong>
+        <div id="agentsList"></div>
+      </div>
+      <p style="font-size:12px; color:#6b7280;">Mise à jour automatique toutes les 15 secondes.</p>
+    </section>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+    (function(){
+      var url = ${JSON.stringify('/organisateur/' + req.params.token + '/data')};
+      var isPrivate = ${JSON.stringify(!!d.is_private)};
+      var currentPage = ${d.guest_page};
+      var token = ${JSON.stringify(req.params.token)};
+
+      var dailyData = ${JSON.stringify(d.daily)};
+      var chart = new Chart(document.getElementById('salesChart'), {
+        type: 'line',
+        data: {
+          labels: dailyData.map(function(d){ return d.day; }),
+          datasets: [{
+            label: isPrivate ? 'Invitations' : 'Billets vendus',
+            data: dailyData.map(function(d){ return d.tickets; }),
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16,185,129,0.1)',
+            tension: 0.3, fill: true
+          }]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true } } }
+      });
+
+      function render(d) {
+        ['sold','validated','remaining','duplicates'].forEach(function(k){
+          var el = document.getElementById(k);
+          if (el) el.textContent = d[k];
+        });
+        if (d.show_views) {
+          var v = document.getElementById('views');
+          if (v) v.textContent = d.view_count;
+        }
+
+        var boxAgents = document.getElementById('agentsList');
+        boxAgents.innerHTML = '';
+        if (!d.agents.length) { boxAgents.textContent = 'Aucun agent.'; }
+        else {
+          d.agents.forEach(function(a){
+            var p = document.createElement('div');
+            p.style.cssText = 'padding:6px 0; border-bottom:1px solid #f1f5f9;';
+            p.innerHTML = (a.online ? '🟢 ' : '⚪ ') + '<strong>' + a.name + '</strong> <code style="background:#1e293b;color:#fbbf24;padding:2px 6px;border-radius:4px;font-size:11px;">' + a.code + '</code>' + (a.online ? ' — en ligne' : ' — hors ligne');
+            boxAgents.appendChild(p);
+          });
+        }
+
+        if (isPrivate && d.guests) {
+          document.getElementById('guestCount').textContent = d.total_guests;
+          var pct = d.invitation_quota > 0 ? Math.round((d.total_guests / d.invitation_quota) * 100) : 0;
+          document.getElementById('guestProgress').style.width = pct + '%';
+
+          var tbody = document.getElementById('guestList');
+          if (!d.guests.length) {
+            tbody.innerHTML = '<tr><td colspan="5" style="padding:15px; text-align:center; color:#64748b;">Aucun invité.</td></tr>';
+          } else {
+            tbody.innerHTML = d.guests.map(function(g){
+              var revokeBtn;
+              if (g.entered) revokeBtn = '<span style="color:#64748b; font-size:11px;">Déjà entré</span>';
+              else if (g.is_revoked) revokeBtn = '<span style="color:#ef4444; font-size:11px; font-weight:bold;">🚫 Révoqué</span>';
+              else revokeBtn = '<button onclick="revoquer(' + g.id + ', \\'' + g.name.replace(/'/g, '').replace(/</g, '') + '\\')" style="background:#ef4444;color:white;border:none;padding:4px 8px;border-radius:6px;font-size:11px;cursor:pointer;">🚫 Révoquer</button>';
+              return '<tr style="border-bottom:1px solid #e2e8f0;' + (g.entered ? 'background:#f0fdf4;' : '') + '">' +
+                '<td style="padding:10px;">' + g.name.replace(/[<>&]/g, '') + (g.day_name ? '<br><small style="color:#8b5cf6;">📅 ' + g.day_name + '</small>' : '') + '</td>' +
+                '<td style="padding:10px; font-family:monospace; font-size:13px;">' + g.phone + '</td>' +
+                '<td style="padding:10px;">' + g.order_code + '</td>' +
+                '<td style="padding:10px; font-weight:bold; color:' + (g.entered ? '#16a34a' : g.is_revoked ? '#ef4444' : '#64748b') + ';">' +
+                  (g.is_revoked ? '🚫 Révoqué' : g.entered ? '✅ Entré' : '⏳ Pas encore entré') + '</td>' +
+                '<td style="padding:10px;">' + revokeBtn + '</td>' +
+              '</tr>';
+            }).join('');
+          }
+
+          var pageInfo = document.getElementById('pageIndicator');
+          if (pageInfo) pageInfo.textContent = 'Page ' + d.guest_page + ' / ' + d.guest_pages;
+          var prev = document.getElementById('prevPage');
+          var next = document.getElementById('nextPage');
+          if (prev) prev.disabled = d.guest_page <= 1;
+          if (next) next.disabled = d.guest_page >= d.guest_pages;
+        }
+      }
+
+      function load() {
+        fetch(url + '?page=' + currentPage, { cache: 'no-store' })
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if (!d.error) {
+              render(d);
+              chart.data.labels = d.daily.map(function(x){ return x.day; });
+              chart.data.datasets[0].data = d.daily.map(function(x){ return x.tickets; });
+              chart.update();
+            }
+          }).catch(function(){});
+      }
+
+      window.changePage = function(delta) {
+        currentPage += delta;
+        if (currentPage < 1) currentPage = 1;
+        load();
+      };
+
+      window.revoquer = async function(guestId, name) {
+        if (!confirm('Révoquer l\\'invitation de ' + name + ' ?')) return;
+        try {
+          var res = await fetch('/organisateur/' + token + '/revoquer/' + guestId, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+          });
+          var d = await res.json();
+          if (d.ok) location.reload();
+          else alert('Erreur: ' + (d.error || 'inconnue'));
+        } catch (e) { alert('Erreur réseau'); }
+      };
+
+      render(${JSON.stringify(d)});
+      setInterval(load, 15000);
+    })();
+    </script>`, null));
+  } catch (err) { console.error('organizer page error:', err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
+});
+
+router.get('/organisateur/:token/data', async (req, res) => {
+  noStore(res);
+  try {
+    const o = await loadOrganizerEvent(req.params.token);
+    if (!o.ev) return res.status(404).json({ error: 'Lien invalide' });
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const d = await organizerData(o.ev, page);
+    res.json(d);
+  } catch (err) {
+    console.error('organizer data error:', err.message);
+    res.status(500).json({ error: 'Erreur technique' });
+  }
+});
+
+router.post('/organisateur/:token/revoquer/:orderId(\\d+)', async (req, res) => {
+  try {
+    const o = await loadOrganizerEvent(req.params.token);
+    if (!o.ev) return res.status(404).json({ ok: false, error: 'Lien invalide' });
+
+    if (!o.ev.is_private) {
+      return res.status(403).json({ ok: false, error: 'Révocation impossible pour un événement public payant' });
+    }
+
+    const orderId = parseInt(req.params.orderId, 10);
+    const eventId = o.ev.id;
+
+    const orderRes = await pool.query(
+      `SELECT id, buyer_name, buyer_phone FROM ticket_orders WHERE id = $1 AND event_id = $2`,
+      [orderId, eventId]);
+    if (!orderRes.rows.length) return res.status(404).json({ ok: false, error: 'Commande introuvable' });
+
+    await pool.query(
+      `UPDATE tickets SET is_revoked = true, revoked_at = NOW(), revoked_reason = 'Révoqué par l''organisateur' WHERE order_id = $1 AND event_id = $2`,
+      [orderId, eventId]);
+
+    const info = orderRes.rows[0];
+    await logAdminAction('ticket_revoked_organizer', 'ticket', orderId, `Révoqué depuis lien organisateur · Événement ${eventId} · ${info.buyer_name || '?'} (${info.buyer_phone || '?'})`);
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Erreur révocation:', e);
+    res.status(500).json({ ok: false, error: 'Erreur technique' });
+  }
+});
+
+// ==========================================
+// PAGE PUBLIQUE D'INVITATION
+// ==========================================
+router.get('/invitation/:token', async (req, res) => {
+  noStore(res);
+  try {
+    const token = String(req.params.token);
+    if (!/^[A-F0-9]{48}$/.test(token) && !/^[a-z0-9-]{4,40}$/.test(token)) {
+      return res.status(404).send(msgPage('Lien invalide', ''));
+    }
+
+    const r = await pool.query(
+      `SELECT * FROM events WHERE (invitation_token = $1 OR invitation_slug = $1) AND is_private = true AND status IN ('published', 'closed')`,
+      [token]);
+    const ev = r.rows[0];
+    if (!ev) return res.status(404).send(msgPage('Lien invalide', '<p>Ce lien n\'existe pas ou n\'est plus valide.</p>'));
+
+    const lastDayRes = await pool.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [ev.id]);
+    const lastDate = lastDayRes.rows[0]?.last || ev.event_date;
+    const expTime = new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+    if (Date.now() > expTime) {
+      return res.status(410).send(msgPage('Événement terminé', '<p>Cet événement est terminé.</p>'));
+    }
+
+    const days = await getEventDays(ev.id);
+
+    // ✅ Compter les invitations PAR JOUR si multi-jours, sinon global
+    const isMultiDay = days.length > 1;
+    let totalInvited = 0;
+    let remaining = 0;
+    const dayCounts = {};
+
+    if (isMultiDay) {
+      for (const day of days) {
+        const countRes = await pool.query(
+          `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation' AND day_id = $2`,
+          [ev.id, day.id]);
+        dayCounts[day.id] = countRes.rows[0].n;
+      }
+    } else {
+      const countRes = await pool.query(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
+        [ev.id]);
+      totalInvited = countRes.rows[0].n;
+      remaining = Math.max((ev.invitation_quota || 0) - totalInvited, 0);
+    }
+
+    const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
+
+    let form;
+    if (!isMultiDay && remaining <= 0) {
+      form = `<div style="background:#fef2f2; border:1px solid #fecaca; padding:20px; border-radius:12px; text-align:center;">
+        <p style="color:#991b1b; font-weight:bold; margin:0;">🚫 Toutes les invitations ont été distribuées</p>
+      </div>`;
+    } else if (isMultiDay) {
+      // Multi-jours : afficher la liste des jours avec quotas
+      const dayCards = days.map(day => {
+        const quota = day.invitation_quota || 0;
+        const used = dayCounts[day.id] || 0;
+        const rem = Math.max(quota - used, 0);
+        const full = rem <= 0;
+        return `
+          <div style="border:2px solid ${full ? '#e2e8f0' : '#8b5cf6'}; border-radius:12px; padding:15px; margin-bottom:12px; background:${full ? '#f8fafc' : 'white'};">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <div>
+                <strong style="color:${full ? '#94a3b8' : '#8b5cf6'}; font-size:16px;">${e(day.name || 'Jour')}</strong>
+                <div style="font-size:12px; color:#64748b;">📅 ${new Date(day.day_date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+              </div>
+              ${full ? '<span style="background:#ef4444; color:white; padding:4px 10px; border-radius:10px; font-size:11px; font-weight:bold;">🚫 Complet</span>' : `<span style="background:#10b981; color:white; padding:4px 10px; border-radius:10px; font-size:11px; font-weight:bold;">${rem} restant(s)</span>`}
+            </div>
+            ${day.schedule ? `<div style="background:#f0f9ff; border-left:4px solid #0ea5e9; padding:10px; border-radius:6px; margin-bottom:10px;"><strong style="font-size:12px; color:#0c4a6e;">📋 Programme :</strong><div style="font-size:12px; color:#475569; margin-top:4px; white-space:pre-line;">${e(day.schedule)}</div></div>` : ''}
+            ${!full ? `
+              <details>
+                <summary style="cursor:pointer; font-weight:bold; color:#8b5cf6; font-size:14px;">S'inscrire pour ce jour</summary>
+                <form method="POST" action="/invitation/${e(token)}/inscrire" style="margin-top:10px;">
+                  <input type="hidden" name="day_id" value="${day.id}">
+                  <label style="font-size:13px; font-weight:bold;">Nom complet *</label>
+                  <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:8px;">
+                  <label style="font-size:13px; font-weight:bold;">Téléphone *</label>
+                  <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:8px;">
+                  <button class="button" type="submit" style="width:100%; background:#8b5cf6;">Recevoir mon invitation</button>
+                </form>
+              </details>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+      form = dayCards;
+    } else {
+      // Single day : formulaire simple
+      form = `
+        <div style="background:#fef3c7; padding:12px; border-radius:8px; margin-bottom:15px; text-align:center;">
+          <p style="margin:0; font-size:14px; color:#92400e;">🎟️ <strong>${remaining}</strong> invitation(s) restante(s)</p>
+        </div>
+        <form method="POST" action="/invitation/${e(token)}/inscrire">
+          ${days.length === 1 ? `<input type="hidden" name="day_id" value="${days[0].id}">` : ''}
+          <label>Nom complet *</label>
+          <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont">
+          <label>Téléphone (pour recevoir votre QR code) *</label>
+          <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" autocomplete="tel">
+          <button class="button" type="submit" style="width:100%; margin-top:12px;">Recevoir mon invitation</button>
+        </form>
+      `;
+    }
+
+    // Afficher programme global si 1 seul jour
+    let singleDaySchedule = '';
+    if (!isMultiDay && days.length === 1 && days[0].schedule) {
+      singleDaySchedule = `<div style="background:#f0f9ff; border-left:4px solid #0ea5e9; padding:12px; border-radius:8px; margin-bottom:15px;"><strong style="color:#0c4a6e;">📋 Programme :</strong><div style="font-size:13px; color:#475569; margin-top:6px; white-space:pre-line;">${e(days[0].schedule)}</div></div>`;
+    }
+
+    res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
+      ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
+      <div style="text-align:center; margin-bottom:15px;">
+        <span style="background:#8b5cf6; color:white; padding:4px 12px; border-radius:20px; font-size:12px; font-weight:bold;">🔒 Sur invitation</span>
+      </div>
+      <h1 style="margin-top:0; text-align:center;">${e(ev.name)}</h1>
+      <p style="text-align:center;">📅 ${isMultiDay ? `${days.length} jours` : fmtDate(ev.event_date)}</p>
+      <p style="text-align:center;">📍 ${e(ev.venue)}</p>
+      ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
+      ${singleDaySchedule}
+      ${err}
+      ${form}
+    </section>`, null));
+  } catch (err) {
+    console.error('invitation page error:', err);
+    res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>'));
+  }
+});
+
+// --- INSCRIPTION INVITÉ (avec quota par jour) ---
+router.post('/invitation/:token/inscrire', async (req, res) => {
+  const back = (m) => res.redirect(303, `/invitation/${req.params.token}?err=${encodeURIComponent(m)}`);
+  if (!(await takeRateLimit('invite_' + clientIp(req), 10, 15 * 60 * 1000))) {
+    return back('Trop de tentatives.');
+  }
+
+  const fullName = String(req.body.full_name || '').trim().slice(0, 150);
+  const phone = String(req.body.phone || '').replace(/[^\d]/g, '').slice(0, 20);
+  const dayId = req.body.day_id ? parseInt(req.body.day_id, 10) : null;
+
+  if (fullName.length < 2) return back('Nom complet requis.');
+  if (!/^01[0-9]{8}$/.test(phone)) return back('Numéro invalide.');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['invitation-' + req.params.token]);
+
+    const evRes = await client.query(
+      `SELECT * FROM events WHERE (invitation_token = $1 OR invitation_slug = $1) AND is_private = true AND status IN ('published', 'closed') FOR UPDATE`,
+      [req.params.token]);
+    const ev = evRes.rows[0];
+    if (!ev) { await client.query('ROLLBACK'); return back('Lien invalide.'); }
+
+    const lastDayRes = await client.query(`SELECT MAX(day_date) AS last FROM event_days WHERE event_id = $1`, [ev.id]);
+    const lastDate = lastDayRes.rows[0]?.last || ev.event_date;
+    const expTime = new Date(lastDate).getTime() + ORGANIZER_GRACE_HOURS * 3600 * 1000;
+    if (Date.now() > expTime) { await client.query('ROLLBACK'); return back('Événement terminé.'); }
+
+    // Vérifier le jour
+    let effectiveDayId = dayId;
+    if (dayId) {
+      const dayCheck = await client.query(
+        `SELECT * FROM event_days WHERE id = $1 AND event_id = $2`,
+        [dayId, ev.id]);
+      if (!dayCheck.rows.length) { await client.query('ROLLBACK'); return back('Jour invalide.'); }
+      effectiveDayId = dayId;
+    } else {
+      const firstDay = await client.query(`SELECT id FROM event_days WHERE event_id = $1 ORDER BY day_date ASC LIMIT 1`, [ev.id]);
+      effectiveDayId = firstDay.rows[0]?.id || null;
+    }
+
+    // Anti-doublon : même numéro + même jour
+    const existing = await client.query(
+      `SELECT id FROM ticket_orders WHERE event_id = $1 AND buyer_phone = $2 AND order_type = 'invitation' AND COALESCE(day_id, 0) = COALESCE($3::int, 0) LIMIT 1`,
+      [ev.id, phone, effectiveDayId]);
+    if (existing.rows.length) {
+      await client.query('ROLLBACK');
+      return back('Ce numéro est déjà enregistré pour ce jour. Contactez l\'organisateur.');
+    }
+
+    // ✅ Vérifier le quota (par jour si multi-jours, sinon global)
+    const dayCount = (await client.query(`SELECT COUNT(*)::int AS n FROM event_days WHERE event_id = $1`, [ev.id])).rows[0].n;
+
+    if (dayCount > 1) {
+      const dayRes = await client.query(`SELECT invitation_quota FROM event_days WHERE id = $1`, [effectiveDayId]);
+      const dayQuota = dayRes.rows[0]?.invitation_quota || 0;
+      const usedRes = await client.query(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation' AND day_id = $2`,
+        [ev.id, effectiveDayId]);
+      if (usedRes.rows[0].n >= dayQuota) {
+        await client.query('ROLLBACK');
+        return back('Le quota d\'invitations pour ce jour est complet.');
+      }
+    } else {
+      const usedRes = await client.query(
+        `SELECT COALESCE(SUM(quantity), 0)::int AS n FROM ticket_orders WHERE event_id = $1 AND order_type = 'invitation'`,
+        [ev.id]);
+      if (usedRes.rows[0].n >= (ev.invitation_quota || 0)) {
+        await client.query('ROLLBACK');
+        return back('Toutes les invitations ont été distribuées.');
+      }
+    }
+
+    const orderCode = newCode(4);
+    const accessToken = newCode(24);
+    const orderRes = await client.query(
+      `INSERT INTO ticket_orders (order_code, event_id, buyer_name, buyer_email, buyer_phone, quantity, amount, status, access_token, paid_at, order_type, day_id)
+       VALUES ($1, $2, $3, $4, $5, 1, 0, 'paid', $6, NOW(), 'invitation', $7)
+       RETURNING id`,
+      [orderCode, ev.id, fullName, '', phone, accessToken, effectiveDayId]);
+
+    const ticketCode = 'TM-' + newCode(10);
+    await client.query(
+      `INSERT INTO tickets (order_id, event_id, ticket_code, category_id, day_id, valid_until)
+       SELECT $1, $2, $3, NULL, $4::integer,
+              CASE WHEN $4::integer IS NOT NULL THEN (
+                SELECT (d.day_date + INTERVAL '1 day' + (COALESCE(e.scan_grace_hours, 0) || ' hours')::interval)::timestamptz
+                FROM event_days d JOIN events e ON e.id = d.event_id WHERE d.id = $4::integer
+              ) ELSE NULL END`,
+      [orderRes.rows[0].id, ev.id, ticketCode, effectiveDayId]);
+
+    await client.query('COMMIT');
+    res.redirect(303, `/invitation/succes/${accessToken}`);
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('invitation error:', err.message);
+    back('Erreur technique.');
+  } finally { client.release(); }
+});
+
+// --- PAGE SUCCÈS INVITATION (avec template par catégorie/jour) ---
+router.get('/invitation/succes/:accessToken', async (req, res) => {
+  noStore(res);
+  try {
+    const token = String(req.params.accessToken);
+    if (!/^[A-F0-9]{48}$/.test(token)) return res.status(404).send(msgPage('Lien invalide', ''));
+
+    const r = await pool.query(
+      `SELECT o.*, ev.name AS event_name, ev.event_date, ev.venue, ev.ticket_template_url,
+              d.name AS day_name, d.day_date AS day_date, d.template_url AS day_template_url,
+              (SELECT COUNT(*) FROM event_days WHERE event_id = ev.id) AS day_count
+       FROM ticket_orders o 
+       JOIN events ev ON ev.id = o.event_id
+       LEFT JOIN event_days d ON d.id = o.day_id
+       WHERE o.access_token = $1 AND o.status = 'paid' AND o.order_type = 'invitation'`,
+      [token]);
+    const o = r.rows[0];
+    if (!o) return res.status(404).send(msgPage('Lien invalide', '<p>Aucune invitation trouvée.</p>'));
+
+    const t = await pool.query(`SELECT * FROM tickets WHERE order_id = $1 ORDER BY id`, [o.id]);
+    const isMultiDay = Number(o.day_count || 0) > 1;
+    const items = [];
+    let n = 0;
+
+    for (const tk of t.rows) {
+      n++;
+      const qr = await QRCode.toDataURL(tk.ticket_code, { width: 280, margin: 2, errorCorrectionLevel: 'M' });
+      let dayLabel = '';
+      if (isMultiDay && o.day_name) {
+        dayLabel = `${o.day_name} · ${new Date(o.day_date).toLocaleDateString('fr-FR', { timeZone: 'Africa/Porto-Novo', day: 'numeric', month: 'short' })}`;
+      }
+
+      // ✅ Utilisation du helper (template par catégorie OU jour OU événement OU fallback simple)
+      const ticketHtml = renderTicketWithTemplate(
+        { ...tk, category_template_url: null, category_name: 'Sur invitation' },
+        o,
+        o.day_template_url,
+        { qrDataUrl: qr, dayLabel, categoryName: 'Sur invitation', index: n, total: t.rows.length }
+      );
+
+      items.push(`
+        ${ticketHtml}
+        <div style="text-align:center; margin-bottom:24px;">
+          ${dayLabel ? `<p style="margin:0 0 6px; font-weight:bold; color:#8b5cf6;">📅 ${e(dayLabel)}</p>` : ''}
+          <p style="margin:6px 0; font-family:monospace; font-size:12px; color:#64748b;">${e(tk.ticket_code)}</p>
+          <p style="margin:0; font-weight:bold; color:${tk.is_revoked ? '#dc2626' : tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.is_revoked ? '❌ Révoqué' : tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p>
+          <button onclick="downloadTicket(${n})" style="margin-top:10px; padding:10px 20px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">📥 Télécharger mon invitation</button>
+        </div>
+      `);
+    }
+
+    res.send(page("Mon invitation", `<section style="max-width:420px;margin:20px auto;text-align:center;">
+      <h1 style="font-size:22px;">🎉 Inscription confirmée !</h1>
+      <p>Votre invitation pour <strong>${e(o.event_name)}</strong>${o.day_name && isMultiDay ? ` — <strong>${e(o.day_name)}</strong>` : ''} est enregistrée.</p>
+      <p style="font-size:14px;color:#64748b;">📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)}</p>
+
+      <div style="background:#fef3c7;padding:12px;border-radius:8px;margin:15px 0;font-size:13px;text-align:left;">
+        ⚠️ <strong>Enregistrez cette page ou faites une capture d'écran.</strong> 
+        C'est votre seule preuve d'inscription. Le QR code n'est valable qu'une seule fois (le jour indiqué).
+      </div>
+
+      ${items.join('')}
+
+      <a href="/invitation/succes/${token}" class="button" style="margin-top:10px;">📥 Retrouver ma page</a>
+    </section>
+    ${downloadTicketScript()}
+  `, null));
+  } catch (err) {
+    console.error('invitation succes error:', err);
+    res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>'));
+  }
+});
   return router;
 };
