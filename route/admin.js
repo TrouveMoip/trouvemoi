@@ -2138,5 +2138,22 @@ router.post("/tresorerie/update", requireAdmin, requireSuperAdmin, verifyCsrf, a
     res.redirect(303, '/admin/tresorerie');
   }
 });
+
+// RÉINITIALISATION PRO (Fallback admin)
+// ==========================================
+router.post('/pros/:id(\\d+)/reset-password', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const proId = parseInt(req.params.id, 10);
+  await pool.query(`UPDATE professional_applications SET password_hash = NULL, password_enabled = false WHERE id = $1`, [proId]);
+  await logAdminAction('pro_password_reset_admin', 'pro', proId, `[Par: ${req.adminSession.email}] Mot de passe supprimé (fallback)`);
+  res.redirect(303, '/admin/pros/' + proId);
+});
+
+router.post('/pros/:id(\\d+)/reset-code', requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
+  const proId = parseInt(req.params.id, 10);
+  const newCode = `TM${crypto.randomInt(10000000, 99999999)}`;
+  await pool.query(`UPDATE professional_applications SET pro_code = $1 WHERE id = $2`, [newCode, proId]);
+  await logAdminAction('pro_code_reset_admin', 'pro', proId, `[Par: ${req.adminSession.email}] Code Pro réinitialisé → ${newCode}`);
+  res.redirect(303, '/admin/pros/' + proId);
+});
   return router;
 };
