@@ -266,12 +266,13 @@ if (req.query.retrait === "demande") {
   </a>
 </div>
       <div style="display:flex; gap:10px; margin-bottom:24px; flex-wrap:wrap;">
-        <a class="button" href="/publier-emploi">📢 Publier une offre</a>
-        <a class="button" href="/mon-espace-pro/solde" style="background: #10b981; color: white; font-weight: bold;">💰 Mon Solde</a>
-        <a class="button" href="/mon-espace-pro/agences" style="background: #dbeafe; color: #1e40af;">📋 Mes agences</a>
-        <a class="button" href="/mon-espace-pro/agences/nouvelle" style="background: #8b5cf6;">🏢 Ajouter une agence</a>
-        <form action="/mon-espace-pro/logout" method="POST" style="display:inline; margin-left:auto;"><button class="danger" type="submit">Déconnexion</button></form>
-      </div>
+  <a class="button" href="/publier-emploi">📢 Publier une offre</a>
+  <a class="button" href="/mon-espace-pro/solde" style="background: #10b981; color: white; font-weight: bold;">💰 Mon Solde</a>
+  <a class="button" href="/mon-espace-pro/agences" style="background: #dbeafe; color: #1e40af;">📋 Mes agences</a>
+  <a class="button" href="/mon-espace-pro/agences/nouvelle" style="background: #8b5cf6;">🏢 Ajouter une agence</a>
+  <a class="button" href="/mon-espace-pro/securite" style="background: #f59e0b; color: white; font-weight: bold;">🔐 Sécurité</a>
+  <form action="/mon-espace-pro/logout" method="POST" style="display:inline; margin-left:auto;"><button class="danger" type="submit">Déconnexion</button></form>
+</div>
       
       <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:20px;">
         <section class="card">
