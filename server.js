@@ -2877,6 +2877,10 @@ async function startServer() {
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS processed_by INTEGER REFERENCES admin_users(id)`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS assigned_at TIMESTAMPTZ`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ`);
+    // --- SÉCURITÉ ESPACE PRO : MOT DE PASSE OPTIONNEL ---
+   await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+   await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS password_enabled BOOLEAN DEFAULT false`);
+   console.log("✅ Colonnes password_hash + password_enabled prêtes");
 
     // reviews
     await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS pro_reply TEXT`);
