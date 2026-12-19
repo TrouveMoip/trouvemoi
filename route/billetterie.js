@@ -2620,18 +2620,36 @@ router.post('/admin/billetterie/:id(\\d+)/cash-agents', requireAdmin, requireSup
   const eventId = parseInt(req.params.id, 10);
   const name = String(req.body.name || '').trim().slice(0, 100);
   const password = String(req.body.password || '');
-
   if (!name || password.length < 6) {
     return res.status(400).send(page("Erreur", `<section class="card">${adminBack}<p>Nom requis et mot de passe ≥ 6 caractères.</p></section>`, null));
   }
-
+  let code, attempts = 0;
+  while (attempts < 10) {
+    code = genAgentCode();
+    const exists = await pool.query(`SELECT 1 FROM event_cash_agents WHERE code = $1`, [code]);
+    if (!exists.rows.length) break;
+    attempts++;
+  }
+  if (attempts >= 10) return res.status(500).send(page("Erreur", `<section class="card">${adminBack}<p>Erreur génération code.</p></section>`, null));
   try {
     const hashedPassword = await bcryptLib.hash(password, 10);
     await pool.query(
-      `INSERT INTO event_cash_agents (event_id, name, password_hash, created_by) VALUES ($1,$2,$3,$4)`,
-      [eventId, name, hashedPassword, req.adminSession.jti || null]);
-    await logAdminAction('cash_agent_created', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Guichet "${name}"`);
-    res.redirect(303, '/admin/billetterie/' + eventId);
+      `INSERT INTO event_cash_agents (event_id, name, code, password_hash, created_by) VALUES ($1,$2,$3,$4,$5)`,
+      [eventId, name, code, hashedPassword, req.adminSession.jti || null]);
+    await logAdminAction('cash_agent_created', 'event', eventId, `[Par: ${req.adminSession.email || req.adminSession.jti}] Guichet "${name}" (${code})`);
+    res.send(page("Guichet créé", `<section class="card" style="max-width:500px;margin:40px auto;text-align:center;">
+      ${adminBack}
+      <h2>✅ Guichet créé !</h2>
+      <p>Communiquez ces identifiants à <strong>${e(name)}</strong> :</p>
+      <div style="background:#fef3c7; padding:20px; border-radius:12px; margin:20px 0; text-align:left;">
+        <p style="margin:0 0 8px; font-size:13px; color:#92400e;"><strong>Code d'accès :</strong></p>
+        <div style="font-size:32px; font-weight:900; font-family:monospace; color:#1e293b; letter-spacing:4px;">${e(code)}</div>
+        <p style="margin:12px 0 0; font-size:12px; color:#92400e;">(Mot de passe : celui que vous avez saisi)</p>
+      </div>
+      <p style="font-size:13px;color:#b91c1c;"><strong>⚠️ Ce code ne sera plus jamais affiché.</strong></p>
+      <p style="font-size:13px;">Accès guichet : <code>${APP_URL}/guichet</code></p>
+      <p><a href="/admin/billetterie/${eventId}" class="button">Retour</a></p>
+    </section>`, null));
   } catch (err) {
     console.error('create cash agent error:', err);
     res.status(500).send(page("Erreur", `<section class="card">${adminBack}<p>Erreur.</p></section>`, null));
