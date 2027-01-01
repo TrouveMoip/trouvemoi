@@ -82,7 +82,7 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
             <h2 style="color:#1e40af; margin-bottom:20px; font-size:20px;">👤 Qui êtes-vous ?</h2>
             
             <label class="fancy-label">Nom et prénoms *</label>
-            <input name="full_name" id="input_full_name" required maxlength="150" placeholder="Ex: Jean Dupont" class="fancy-input">
+            <input name="full_name" id="input_full_name" required maxlength="150" placeholder="toto" class="fancy-input">
             
             <label class="fancy-label">Société (facultatif)</label>
             <input name="company_name" id="input_company_name" maxlength="200" placeholder="Ex: Momo BTP" class="fancy-input">
@@ -94,7 +94,7 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
             <input name="phone" id="input_phone" type="tel" required maxlength="30" placeholder="01XXXXXXXX" pattern="01[0-9]{8}" class="fancy-input">
 
             <label class="fancy-label">Adresse E-mail (facultatif)</label>
-            <input name="contact_email" type="email" maxlength="254" placeholder="Ex: jean@gmail.com" class="fancy-input">
+            <input name="contact_email" id="contact_email" type="email" maxlength="254" placeholder="toto@exemple.com" class="fancy-input">
             
             <div style="background:#eff6ff; padding:20px; border-radius:16px; margin-top:10px; border:1px dashed #93c5fd;">
               <label style="margin-top:0; color:#1e3a8a; font-weight:bold; display:flex; align-items:center; gap:8px;">
@@ -102,9 +102,9 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
               </label>
               <div id="tm-captcha" style="margin-bottom:10px;"></div>
               <script src="/captcha.js"></script>
-              <p style="font-size:12px; color:#3b82f6; margin-bottom:10px;">Nous vous enverrons un code par SMS pour confirmer.</p>
+              <p style="font-size:12px; color:#3b82f6; margin-bottom:10px;">Un code de vérification vous sera envoyé par WhatsApp, e-mail ou SMS.</p>
               <div style="display:flex; gap:10px;">
-                <button type="button" onclick="demanderCodePro()" style="width:100%; margin-bottom:0; padding: 14px; white-space: nowrap; background: #3b82f6; color: white; border: none; border-radius: 12px; cursor: pointer; font-weight:bold;">📩 Recevoir mon code par SMS</button>
+                <button type="button" onclick="demanderCodePro()" style="width:100%; margin-bottom:0; padding: 14px; white-space: nowrap; background: #3b82f6; color: white; border: none; border-radius: 12px; cursor: pointer; font-weight:bold;">📩 Recevoir mon code de vérification</button>
               </div>
               <div id="otp-block" style="display:none; margin-top:12px;">
                 <input name="otp_code" id="otp_code_input" placeholder="Entrez le code à 6 chiffres" style="margin-bottom:0; background:#fff; text-align:center; letter-spacing:4px; font-size:18px;" class="fancy-input">
@@ -229,6 +229,12 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
               <input name="referred_by" maxlength="10" value="${escapeHtml(refCookie)}" placeholder="Ex: p543ht6" style="text-transform:lowercase; margin-bottom:0; border-color:#86efac;" class="fancy-input">
             </div>
 
+            <div style="background:#eff6ff; padding:20px; border-radius:16px; border:1px solid #bfdbfe; margin-top:10px;">
+              <label class="fancy-label" style="color:#1e3a8a; margin-top:0;">🪪 Code de l'ambassadeur TrouveMoi (Optionnel)</label>
+              <input name="agent_code" maxlength="12" placeholder="Ex : AMB-XXXXXXXX" style="text-transform:uppercase; margin-bottom:0; border-color:#93c5fd;" class="fancy-input">
+              <p style="font-size:12px; color:#64748b; margin:6px 0 0;">Si un ambassadeur TrouveMoi vous a accompagné, saisissez son code.</p>
+            </div>
+
             <div style="margin-top:20px; display:flex; align-items:flex-start; gap:10px;">
               <input type="checkbox" name="gdpr_consent" value="yes" required style="width:20px; height:20px; margin-top:2px;">
               <span style="font-size:14px; color:#475569;">J'accepte la <a href="/confidentialite" target="_blank" style="color:#2563eb; font-weight:bold;">Politique de confidentialité</a> et je certifie sur l'honneur l'exactitude de ces informations.</span>
@@ -298,7 +304,7 @@ try {
         title: 'Dossier en attente',
         text: checkData.message,
         showCancelButton: true,
-        confirmButtonText: 'Payer maintenant',
+        confirmButtonText: 'Reprendre mon inscription',
         cancelButtonText: 'Plus tard',
         confirmButtonColor: '#10b981'
       }).then((result) => {
@@ -470,7 +476,7 @@ btn.disabled = false;
 
       async function demanderCodePro(event) {
   const phone = document.getElementById('input_phone').value;
-  if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Entrez un numéro valide (ex: 0194010345)"); return; }
+  if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Entrez un numéro valide (ex: 01XXXXXXXX)"); return; }
   
   const captcha = tmCaptchaToken();
   if (!captcha) { alert("Cochez la case « Je ne suis pas un robot »."); return; }
@@ -490,7 +496,7 @@ btn.disabled = false;
     });
     const data = await res.json();
     if (data.ok) {
-      showSuccess("Code envoyé !", "Vérifiez vos SMS.");
+      showSuccess("Code envoyé !", "Consultez vos messages (WhatsApp, e-mail ou SMS).");
       document.getElementById('otp-block').style.display = 'block';
       if (btn) btn.innerText = "Renvoyer";
     } else {
@@ -594,21 +600,27 @@ function toggleWaField(show) {
       const p1 = await uploadToCloudinary(files.photo_profil[0].buffer, "trouvemoi/profils", `profil_${Date.now()}`);
       const p2 = await uploadToCloudinary(files.photo_identite[0].buffer, "trouvemoi/identites", `id_${crypto.randomBytes(24).toString("hex")}`, true);
       const p3 = await uploadToCloudinary(files.photo_kyc[0].buffer, "trouvemoi/kyc", `kyc_${crypto.randomBytes(24).toString("hex")}`, true);
+      const agentCode = String(req.body.agent_code || "").trim().toUpperCase();
+      if (agentCode) {
+        const ag = await pool.query(`SELECT 1 FROM staff_agents WHERE code = $1 AND kind = 'terrain' AND is_active = true`, [agentCode]);
+        if (!ag.rows.length) return res.status(400).send(page("Erreur", "<h2>Code ambassadeur inconnu. Vérifiez-le ou laissez le champ vide.</h2><a href='/devenir-professionnel'>Retour</a>", null));
+      }
       const trackingCode = `SUIVI-${crypto.randomInt(10000000, 99999999)}`;      
       await pool.query(
         `INSERT INTO professional_applications (
           full_name, company_name, phone, phone_public, npi, city, neighborhood, profession, 
           service_description, experience, service_area, availability, contact_preference, contact_email, whatsapp_number, 
           referred_by, type_lieu, adresse_exacte, latitude, longitude, horaires_json,
-          photo_profil_url, photo_identite_url, photo_kyc_url, tracking_code, status, payment_status
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)`,
+          photo_profil_url, photo_identite_url, photo_kyc_url, tracking_code, status, payment_status, agent_code
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)`,
         [
           full_name, company_name || null, phone, phone_public === 'yes', npi, city, neighborhood || null, profession,
           service_description, experience || null, service_area || null, availability || null, contact_preference, contact_email || null, whatsapp_number || null,
           referred_by || null, type_lieu || 'ambulant', adresse_exacte || null, lat, lng, horaires_json,
           p1.secure_url, p2.secure_url, p3.secure_url, trackingCode, 
           BYPASS_PAYMENT ? 'pending' : 'payment_pending', 
-          BYPASS_PAYMENT ? 'paid' : 'unpaid'
+          BYPASS_PAYMENT ? 'paid' : 'unpaid',
+          agentCode || null
         ]
       );
 

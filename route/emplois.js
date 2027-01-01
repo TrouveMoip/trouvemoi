@@ -164,10 +164,10 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
 
     try {
       await pool.query(
-  `INSERT INTO job_offers (company_name, job_title, city, contract_type, description, status, pro_id, expires_at, contact_phone, contact_whatsapp, contact_email, required_documents) VALUES ($1,$2,$3,$4,$5,'pending',$6, NOW() + INTERVAL '15 days', $7, $8, $9, $10)`,
-  [req.body.company_name, req.body.job_title, req.body.city, req.body.contract_type, req.body.description, proConnected.pro.id, contactPhone, contactWhatsapp, contactEmail || null, String(req.body.required_documents || "").trim().slice(0, 1000) || null]
+  `INSERT INTO job_offers (company_name, job_title, city, contract_type, description, status, pro_id, expires_at, contact_phone, contact_whatsapp, contact_email, required_documents) VALUES ($1,$2,$3,$4,$5,'pending',$6, NOW() + ($11 || ' days')::interval, $7, $8, $9, $10)`,
+  [req.body.company_name, req.body.job_title, req.body.city, req.body.contract_type, req.body.description, proConnected.pro.id, contactPhone, contactWhatsapp, contactEmail || null, String(req.body.required_documents || "").trim().slice(0, 1000) || null, String(OFFER_DURATION_DAYS || 15)]
 );
-      res.send(page("Succes", "<section class='card' style='max-width: 500px; margin: 40px auto; text-align:center;'><h1>Soumise !</h1><p>Votre offre sera vérifiée avant publication.</p><a href='/mon-espace-pro' class='button'>Retour</a></section>", proConnected));
+      res.send(page("Succes", "<section class='card' style='max-width: 500px; margin: 40px auto; text-align:center;'><h1>✅ Offre envoyée !</h1><p>Votre offre est en attente de modération. Elle apparaîtra sur la page « Offres d'emploi » dès sa validation.</p><a href='/mon-espace-pro' class='button'>Retour</a></section>", proConnected));
     } catch (e) { res.status(500).send(page("Erreur", "<h2>Erreur.</h2>", proConnected)); }
   });
 
@@ -234,7 +234,7 @@ module.exports = function(pool, page, getConnectedPro, escapeHtml, cleanBeninPho
 
   router.post("/mon-espace-pro/offre/:id/reopen", async (req, res) => {
     const proConnected = await getConnectedPro(req);
-    if (proConnected) await pool.query(`UPDATE job_offers SET status = 'approved', expires_at = NOW() + INTERVAL '${OFFER_DURATION_DAYS} days' WHERE id = $1 AND pro_id = $2 AND status = 'closed'`, [Number(req.params.id), proConnected.pro.id]);
+    if (proConnected) await pool.query(`UPDATE job_offers SET status = 'pending' WHERE id = $1 AND pro_id = $2 AND status = 'closed'`, [Number(req.params.id), proConnected.pro.id]);
     res.redirect(303, "/mon-espace-pro");
   });
 

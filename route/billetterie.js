@@ -2,7 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 
-module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary, sendSMS, sendEmailInfobip, bcrypt) {
+module.exports = function(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary, sendSMS, sendEmailInfobip, bcrypt, notify, facturer) {
 const router = express.Router();
   const e = escapeHtml;
   const MAX_QTY = 10;
@@ -224,6 +224,9 @@ const router = express.Router();
       }
 
       await client.query('COMMIT');
+      if (facturer && Number(cur.rows[0].amount) > 0) {
+        facturer({ serviceLabel: `Achat de billet(s) — commande ${cur.rows[0].order_code || order.id}`, amount: cur.rows[0].amount, provider: 'kkiapay', transactionRef: String(transactionId), payerName: cur.rows[0].buyer_name, payerEmail: cur.rows[0].buyer_email, payerPhone: cur.rows[0].buyer_phone });
+      }
       return { ok: true };
     } catch (err) {
       try { await client.query('ROLLBACK'); } catch (_) {}
@@ -260,7 +263,7 @@ const router = express.Router();
     } finally { client.release(); }
   }
 
-  const msgPage = (title, body) => page(title, `<section class="card" style="max-width:560px;margin:30px auto;text-align:center;"><h2>${e(title)}</h2>${body}<p><a class="button" href="/billetterie">Voir la billetterie</a></p></section>`, null);
+  const msgPage = (title, body) => page(title, `<section style="max-width:560px;margin:40px auto;padding:32px 24px;text-align:center;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;box-shadow:0 8px 24px rgba(15,23,42,.08);"><h2 style="margin-top:0;color:#0f172a;">${e(title)}</h2><div style="color:#475569;line-height:1.6;">${body}</div><p><a href="/billetterie" style="display:inline-block;margin-top:10px;background:#1e3a8a;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:700;">Voir la billetterie</a></p></section>`, null);
 
   router.get('/billetterie', async (req, res) => {
     try {
@@ -287,17 +290,37 @@ const router = express.Router();
         } else {
           dateDisplay = fmtDate(ev.event_date);
         }
+        const dObj = new Date(ev.event_date);
+        const dDay = dObj.toLocaleDateString('fr-FR', { timeZone: 'Africa/Porto-Novo', day: 'numeric' });
+        const dMon = dObj.toLocaleDateString('fr-FR', { timeZone: 'Africa/Porto-Novo', month: 'short' }).toUpperCase();
         return `
-          <article class="card" style="margin-bottom:14px;">
-            ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 700))}" alt="${e(ev.name)}" loading="lazy" style="width:100%;max-height:300px;object-fit:cover;border-radius:10px;margin-bottom:10px;">` : ''}
-            <h3 style="margin:0 0 6px;">${e(ev.name)} ${dayCount > 1 ? `<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:10px;font-size:11px;">${dayCount} JOURS</span>` : ''}</h3>
-            <p style="margin:0 0 4px;">📅 ${e(dateDisplay)}</p>
-            <p style="margin:0 0 10px;">📍 ${e(ev.venue)} · 🎟️ <strong>${e(fmtMoney(ev.ticket_price))}</strong></p>
-            <a class="button" href="/billetterie/${ev.id}">Voir l'événement</a>
+          <article style="background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;box-shadow:0 4px 14px rgba(15,23,42,.08);display:flex;flex-direction:column;">
+            <div style="position:relative;background:#1e3a8a;">
+              ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 700))}" alt="${e(ev.name)}" loading="lazy" style="width:100%;height:200px;object-fit:cover;display:block;">` : `<div style="height:200px;display:flex;align-items:center;justify-content:center;font-size:56px;color:#ffffff;">🎟️</div>`}
+              <div style="position:absolute;top:12px;left:12px;background:#ffffff;border-radius:10px;padding:6px 12px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.2);line-height:1.1;">
+                <div style="font-size:20px;font-weight:800;color:#0f172a;">${e(dDay)}</div><div style="font-size:11px;font-weight:700;color:#1e3a8a;">${e(dMon)}</div>
+              </div>
+              ${dayCount > 1 ? `<span style="position:absolute;top:12px;right:12px;background:#0f172a;color:#ffffff;padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;">${dayCount} JOURS</span>` : ''}
+            </div>
+            <div style="padding:16px;display:flex;flex-direction:column;gap:8px;flex:1;">
+              <h3 style="margin:0;font-size:18px;color:#0f172a;">${e(ev.name)}</h3>
+              <div style="font-size:13px;color:#475569;">📅 ${e(dateDisplay)}</div>
+              <div style="font-size:13px;color:#475569;">📍 ${e(ev.venue)}</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:10px;">
+                <span style="font-weight:800;color:#0f172a;font-size:16px;">${Number(ev.ticket_price) > 0 ? e(fmtMoney(ev.ticket_price)) : 'Gratuit'}</span>
+                <a href="/billetterie/${ev.id}" style="background:#1e3a8a;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:700;font-size:14px;">Réserver</a>
+              </div>
+            </div>
           </article>`;
-      }).join('') || `<p>Aucun événement à venir pour le moment.</p>`;
+      }).join('') || `<div style="grid-column:1/-1;text-align:center;padding:40px;color:#64748b;background:#f8fafc;border-radius:16px;">Aucun événement à venir pour le moment.</div>`;
 
-      res.send(page("Événements", `<section style="max-width:720px;margin:0 auto;"><h1>🎟️ Événements</h1>${cards}<p><a href="/mes-billets">Retrouver mes billets</a></p></section>`, null, { canonical: '/billetterie' }));
+      res.send(page("Événements", `<section style="max-width:1040px;margin:0 auto;padding:0 12px;">
+        <div style="background:linear-gradient(135deg,#1e3a8a,#312e81);color:#ffffff;border-radius:20px;padding:32px 24px;margin:16px 0 24px;text-align:center;">
+          <h1 style="margin:0 0 8px;font-size:30px;color:#ffffff;">🎟️ Billetterie</h1>
+          <p style="margin:0;opacity:.9;">Réservez vos billets en toute sécurité, recevez-les instantanément.</p>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:18px;">${cards}</div>
+        <p style="text-align:center;margin:28px 0;"><a href="/mes-billets" style="display:inline-block;background:#ffffff;color:#1e3a8a;border:2px solid #1e3a8a;padding:12px 22px;border-radius:10px;font-weight:700;text-decoration:none;">🔍 Retrouver mes billets</a></p></section>`, null, { canonical: '/billetterie' }));
     } catch (err) { console.error(err); res.status(500).send(msgPage('Erreur', '<p>Une erreur est survenue.</p>')); }
   });
 
@@ -350,8 +373,8 @@ const router = express.Router();
         remainingTotal = ev.capacity - await soldCount(pool, ev.id);
       }
 
-      const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 200))}</p>` : '';
-      const success = req.query.success ? `<p style="color:#065f46;font-weight:bold;background:#f0fdf4;padding:10px;border-radius:8px;">✅ ${e(String(req.query.success).slice(0, 200))}</p>` : '';
+      const err = req.query.err ? `<p style="color:#991b1b;font-weight:700;background:#fee2e2;border:2px solid #ef4444;padding:12px 16px;border-radius:12px;">❌ ${e(String(req.query.err).slice(0, 200))}</p>` : '';
+      const success = req.query.success ? `<p style="color:#166534;font-weight:700;background:#dcfce7;border:2px solid #22c55e;padding:12px 16px;border-radius:12px;">✅ ${e(String(req.query.success).slice(0, 200))}</p>` : '';
 
       const renderCatCard = (cat, dayId, dayName) => {
         const sold = cat.quantity_sold;
@@ -362,16 +385,16 @@ const router = express.Router();
         const isFree = Number(cat.price) === 0;
 
         return `
-          <div style="border:2px solid ${e(cat.color)}; border-radius:12px; padding:15px; margin-bottom:12px; background:${isSoldOut ? '#f3f4f6' : 'white'};">
+          <div style="border:1px solid #e5e7eb; border-left:6px solid ${e(cat.color)}; border-radius:14px; padding:16px; margin-bottom:12px; background:${isSoldOut ? '#f3f4f6' : '#ffffff'}; box-shadow:0 2px 8px rgba(15,23,42,.05);">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
               <div>
-                <strong style="font-size:18px; color:${e(cat.color)};">${e(cat.name)}</strong>
+                <strong style="font-size:18px; color:#0f172a;">${e(cat.name)}</strong>
                 ${isFree ? '<span style="background:#10b981; color:white; padding:2px 8px; border-radius:12px; font-size:11px; margin-left:6px; font-weight:bold;">GRATUIT</span>' : ''}
               </div>
-              <strong style="font-size:18px;">${isFree ? 'Gratuit' : e(fmtMoney(cat.price))}</strong>
+              <strong style="font-size:20px; color:#0f172a;">${isFree ? 'Gratuit' : e(fmtMoney(cat.price))}</strong>
             </div>
             ${cat.description ? `<p style="font-size:13px; color:#64748b; margin:4px 0;">${e(cat.description)}</p>` : ''}
-            <div style="background:#e2e8f0; border-radius:20px; height:14px; overflow:hidden; margin:10px 0;">
+            <div style="background:#e2e8f0; border-radius:20px; height:8px; overflow:hidden; margin:10px 0;">
               <div style="width:${percent}%; height:100%; background:linear-gradient(90deg, #10b981, #059669); border-radius:20px;"></div>
             </div>
             <p style="font-size:13px; color:#475569; margin:5px 0;">
@@ -379,7 +402,7 @@ const router = express.Router();
               ${isSoldOut ? '<strong style="color:#ef4444;">🚫 Complet</strong>' : `<strong>${remaining}</strong> place(s) restante(s)`}
             </p>
             ${!isSoldOut ? `
-              <button type="button" onclick="selectCategory(${cat.id}, ${dayId || 'null'}, '${e(cat.name).replace(/'/g, '\\\'')}', ${cat.price})" style="width:100%; padding:12px; background:${e(cat.color)}; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer; margin-top:8px;">
+              <button type="button" onclick="selectCategory(${cat.id}, ${dayId || 'null'}, '${e(cat.name).replace(/'/g, '\\\'')}', ${cat.price})" style="width:100%; padding:13px; background:#1e3a8a; color:#ffffff; border:none; border-radius:10px; font-weight:700; font-size:15px; cursor:pointer; margin-top:8px;">
                 ${isFree ? 'S\'inscrire gratuitement' : 'Choisir cette catégorie'}
               </button>
             ` : ''}
@@ -394,7 +417,7 @@ const router = express.Router();
           <div style="display:flex; gap:8px; overflow-x:auto; margin-bottom:15px; padding-bottom:5px;">
             ${days.map((d, i) => `
               <button type="button" onclick="selectDay(${i})" id="tab-day-${i}"
-                      style="padding:10px 16px; border-radius:10px; border:2px solid ${i === 0 ? '#8b5cf6' : '#e2e8f0'}; background:${i === 0 ? '#8b5cf6' : 'white'}; color:${i === 0 ? 'white' : '#475569'}; font-weight:bold; cursor:pointer; white-space:nowrap; flex-shrink:0;">
+                      style="padding:10px 16px; border-radius:10px; border:2px solid ${i === 0 ? '#1e3a8a' : '#e2e8f0'}; background:${i === 0 ? '#1e3a8a' : 'white'}; color:${i === 0 ? 'white' : '#475569'}; font-weight:bold; cursor:pointer; white-space:nowrap; flex-shrink:0;">
                 ${e(d.name || 'Jour ' + (i + 1))}
                 <div style="font-size:11px; font-weight:normal; opacity:0.85;">${fmtDateShort(d.day_date)}</div>
               </button>
@@ -419,17 +442,17 @@ const router = express.Router();
         }
       }
 
-      const form = remainingTotal <= 0 ? `<p style="color:#b91c1c;font-weight:bold;">🚫 Complet</p>` : `
-        <div id="purchaseForm" style="display:none; margin-top:20px; padding:20px; background:#f8fafc; border-radius:12px;">
+      const form = remainingTotal <= 0 ? `<p style="color:#991b1b;font-weight:800;background:#fee2e2;padding:14px;border-radius:12px;text-align:center;">🚫 Complet</p>` : `
+        <div id="purchaseForm" style="display:none; margin-top:20px; padding:22px; background:#ffffff; border:1px solid #e5e7eb; border-radius:16px; box-shadow:0 6px 20px rgba(15,23,42,.08);">
           <h3 id="selectedCategoryLabel" style="margin-top:0;"></h3>
           <form method="POST" action="/billetterie/${ev.id}/commander">
             <input type="hidden" name="category_id" id="category_id_input" value="">
             <input type="hidden" name="day_id" id="day_id_input" value="">
-            <label>Nom complet</label><input name="buyer_name" required maxlength="100" autocomplete="name">
-            <label>Téléphone</label><input name="buyer_phone" required maxlength="20" inputmode="tel" autocomplete="tel" pattern="01[0-9]{8}">
-            <label>Email (pour retrouver vos billets)</label><input name="buyer_email" type="email" required maxlength="120" autocomplete="email">
-            <label>Nombre de billets (max ${MAX_QTY})</label><input name="quantity" type="number" min="1" max="${MAX_QTY}" value="1" required>
-            <button class="button" type="submit" style="margin-top:12px;">Continuer</button>
+            <label style="display:block;font-weight:700;font-size:13px;color:#334155;margin-top:12px;">Nom complet</label><input style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;margin-top:4px;box-sizing:border-box;font-size:15px;" name="buyer_name" required maxlength="100" autocomplete="name">
+            <label style="display:block;font-weight:700;font-size:13px;color:#334155;margin-top:12px;">Téléphone</label><input style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;margin-top:4px;box-sizing:border-box;font-size:15px;" name="buyer_phone" required maxlength="20" inputmode="tel" autocomplete="tel" pattern="01[0-9]{8}">
+            <label style="display:block;font-weight:700;font-size:13px;color:#334155;margin-top:12px;">Email (pour retrouver vos billets)</label><input style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;margin-top:4px;box-sizing:border-box;font-size:15px;" name="buyer_email" type="email" required maxlength="120" autocomplete="email">
+            <label style="display:block;font-weight:700;font-size:13px;color:#334155;margin-top:12px;">Nombre de billets (max ${MAX_QTY})</label><input style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;margin-top:4px;box-sizing:border-box;font-size:15px;" name="quantity" type="number" min="1" max="${MAX_QTY}" value="1" required>
+            <button type="submit" style="margin-top:18px;width:100%;padding:14px;background:#1e3a8a;color:#ffffff;border:none;border-radius:10px;font-weight:800;font-size:16px;cursor:pointer;">Continuer vers le paiement →</button><p style="font-size:12px;color:#64748b;text-align:center;margin:10px 0 0;">🔒 Paiement sécurisé · billets envoyés par e-mail</p>
           </form>
         </div>
       `;
@@ -442,9 +465,10 @@ const router = express.Router();
         ? `<p>🎟️ Prix : <strong>${e(fmtMoney(ev.ticket_price))}</strong> / billet · Places restantes : <strong>${Math.max(remainingTotal, 0)}</strong></p>`
         : '';
 
-      res.send(page(ev.name, `<section class="card" style="max-width:560px;margin:20px auto;">
-        ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 900))}" alt="${e(ev.name)}" style="width:100%;max-height:360px;object-fit:cover;border-radius:10px;margin-bottom:12px;">` : ''}
-        <h1 style="margin-top:0;">${e(ev.name)}</h1>
+      res.send(page(ev.name, `<section style="max-width:760px;margin:16px auto;padding:0 12px;">
+        <p style="margin:0 0 12px;"><a href="/billetterie" style="color:#1e3a8a;font-weight:700;text-decoration:none;">← Tous les événements</a></p>
+        ${ev.image_url ? `<img src="${e(evImg(ev.image_url, 1000))}" alt="${e(ev.name)}" style="width:100%;max-height:420px;object-fit:cover;border-radius:18px;display:block;box-shadow:0 8px 24px rgba(15,23,42,.15);">` : ''}
+        <h1 style="margin:18px 0 10px;font-size:28px;color:#0f172a;">${e(ev.name)}</h1>
         ${ev.postponed_to ? `
           <div style="background:#fef3c7; border:2px solid #f59e0b; padding:15px; border-radius:12px; margin:15px 0; text-align:center;">
             <p style="margin:0; font-size:16px; font-weight:bold; color:#92400e;">⚠️ Événement reporté au <strong>${e(fmtDate(ev.postponed_to))}</strong></p>
@@ -452,9 +476,11 @@ const router = express.Router();
             ${ev.postpone_message ? `<p style="margin:8px 0 0; font-size:13px; color:#78350f; font-style:italic;">"${e(ev.postpone_message)}"</p>` : ''}
           </div>
         ` : ''}
-        <p>📅 ${e(fmtDate(ev.event_date))}${isMultiDay ? ` · <strong>${days.length} jours</strong>` : ''}</p>
-        <p>📍 ${e(ev.venue)}</p>
-        ${ev.description ? `<p>${e(ev.description).replace(/\n/g, '<br>')}</p>` : ''}
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+          <span style="background:#eff6ff;color:#1e3a8a;padding:8px 14px;border-radius:999px;font-weight:700;font-size:14px;">📅 ${e(fmtDate(ev.event_date))}${isMultiDay ? ` · ${days.length} jours` : ''}</span>
+          <span style="background:#f1f5f9;color:#334155;padding:8px 14px;border-radius:999px;font-weight:700;font-size:14px;">📍 ${e(ev.venue)}</span>
+        </div>
+        ${ev.description ? `<div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:16px;margin-bottom:18px;color:#334155;line-height:1.6;">${e(ev.description).replace(/\n/g, '<br>')}</div>` : ''}
 
         ${categoriesHtml}
         ${noCatMessage}
@@ -472,7 +498,7 @@ const router = express.Router();
               <form method="POST" action="/billetterie/${ev.id}/demande-invitation" style="background:white; padding:20px; border-radius:12px;">
                 <h4 style="margin-top:0;">Demander une invitation</h4>
                 <label style="font-size:13px;font-weight:bold;">Votre nom *</label>
-                <input name="name" required maxlength="150" placeholder="Ex: Jean Dupont" style="width:100%;padding:12px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
+                <input name="name" required maxlength="150" placeholder="toto" style="width:100%;padding:12px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
                 <label style="font-size:13px;font-weight:bold;">Votre téléphone *</label>
                 <input name="phone" required maxlength="20" pattern="01[0-9]{8}" placeholder="01XXXXXXXX" style="width:100%;padding:12px;border-radius:8px;border:1px solid #cbd5e1;margin-bottom:10px;">
                 <label style="font-size:13px;font-weight:bold;">Message (optionnel)</label>
@@ -498,9 +524,9 @@ const router = express.Router();
             el.style.borderColor = '#e2e8f0';
           });
           const tab = document.getElementById('tab-day-' + index);
-          tab.style.background = '#8b5cf6';
+          tab.style.background = '#1e3a8a';
           tab.style.color = 'white';
-          tab.style.borderColor = '#8b5cf6';
+          tab.style.borderColor = '#1e3a8a';
           document.getElementById('purchaseForm').style.display = 'none';
         }
 
@@ -662,14 +688,17 @@ router.get('/billetterie/paiement/:code', async (req, res) => {
     const o = r.rows[0];
     if (!o) return res.status(404).send(msgPage('Commande introuvable', ''));
     if (o.status === 'paid') return res.redirect(303, '/mes-billets/' + o.access_token);
-    res.send(page("Paiement", `<section class="card" style="max-width:560px;margin:30px auto;text-align:center;">
-      <h2>Paiement de vos billets</h2>
-      <p><strong>${e(o.event_name)}</strong>${o.day_name ? ` — ${e(o.day_name)}` : ''}</p>
-      <p>${o.quantity} billet(s) · Total : <strong>${e(fmtMoney(o.amount))}</strong></p>
-      <p>Commande n° <strong>${e(o.order_code)}</strong></p>
-      <button class="button" id="payBtn" type="button">Payer maintenant</button>
-      <p style="font-size:13px;color:#6b7280;">Après le paiement, vous recevrez un lien personnel contenant vos billets.</p>
-      </section>
+    res.send(page("Paiement", `<section style="max-width:520px;margin:30px auto;padding:0 12px;">
+      <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,.10);">
+        <div style="background:#1e3a8a;color:#ffffff;padding:18px 22px;"><div style="font-size:12px;opacity:.8;letter-spacing:1px;">RÉCAPITULATIF DE COMMANDE</div><div style="font-size:20px;font-weight:800;margin-top:4px;">${e(o.event_name)}</div>${o.day_name ? `<div style="opacity:.9;font-size:14px;">${e(o.day_name)}</div>` : ''}</div>
+        <div style="padding:20px 22px;">
+          <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #f1f5f9;color:#475569;"><span>Quantité</span><strong style="color:#0f172a;">${o.quantity} billet(s)</strong></div>
+          <div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #f1f5f9;color:#475569;"><span>Commande n°</span><strong style="color:#0f172a;font-family:monospace;">${e(o.order_code)}</strong></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:16px 0 6px;"><span style="font-weight:700;color:#0f172a;">Total à payer</span><strong style="font-size:26px;color:#1e3a8a;">${e(fmtMoney(o.amount))}</strong></div>
+          <button id="payBtn" type="button" style="width:100%;margin-top:14px;padding:15px;background:#1e3a8a;color:#ffffff;border:none;border-radius:12px;font-weight:800;font-size:17px;cursor:pointer;">🔒 Payer maintenant</button>
+          <p style="font-size:12px;color:#64748b;text-align:center;margin:12px 0 0;">Paiement sécurisé. Après le paiement, vous recevez un lien personnel contenant vos billets.</p>
+        </div>
+      </div></section>
       <script src="https://cdn.kkiapay.me/k.js"></script>
       <script>
         var code = ${JSON.stringify(o.order_code)};
@@ -705,12 +734,13 @@ router.get('/billetterie/verifier', async (req, res) => {
 // MES BILLETS (avec nouveau rendu 2 zones)
 // ==========================================
 router.get('/mes-billets', (req, res) => {
-  const err = req.query.err ? `<p style="color:#b91c1c;">${e(String(req.query.err).slice(0, 150))}</p>` : '';
-  res.send(page("Retrouver mes billets", `<section class="card" style="max-width:460px;margin:30px auto;"><h2>Retrouver mes billets</h2>${err}
+  const err = req.query.err ? `<p style="color:#991b1b;font-weight:700;background:#fee2e2;border:2px solid #ef4444;padding:12px;border-radius:12px;">❌ ${e(String(req.query.err).slice(0, 150))}</p>` : '';
+  const inp = 'width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;margin:4px 0 12px;box-sizing:border-box;font-size:15px;';
+  res.send(page("Retrouver mes billets", `<section style="max-width:460px;margin:30px auto;padding:26px;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;box-shadow:0 8px 24px rgba(15,23,42,.08);"><h2 style="margin-top:0;color:#0f172a;">🔍 Retrouver mes billets</h2>${err}
     <form method="POST" action="/mes-billets/retrouver">
-      <label>Numéro de commande</label><input name="order_code" required maxlength="20">
-      <label>Email utilisé à l'achat</label><input name="email" type="email" required maxlength="120">
-      <button class="button" type="submit" style="margin-top:12px;">Afficher mes billets</button>
+      <label style="font-weight:700;font-size:13px;color:#334155;">Numéro de commande</label><input style="${inp}" name="order_code" required maxlength="20">
+      <label style="font-weight:700;font-size:13px;color:#334155;">Email utilisé à l'achat</label><input style="${inp}" name="email" type="email" required maxlength="120">
+      <button type="submit" style="width:100%;padding:14px;background:#1e3a8a;color:#ffffff;border:none;border-radius:10px;font-weight:800;font-size:16px;cursor:pointer;">Afficher mes billets</button>
     </form></section>`, null));
 });
 
@@ -787,15 +817,18 @@ router.get('/mes-billets/:token', async (req, res) => {
           ${dayLabel ? `<p style="margin:0 0 6px; font-weight:bold; color:#8b5cf6;">📅 ${e(dayLabel)}</p>` : ''}
           <p style="margin:6px 0; font-family:monospace; font-size:12px; color:#64748b;">${e(tk.ticket_code)}</p>
           <p style="margin:0; font-weight:bold; color:${tk.is_revoked ? '#dc2626' : tk.status === 'used' ? '#b91c1c' : '#15803d'};">${tk.is_revoked ? '❌ Révoqué' : tk.status === 'used' ? '❌ Déjà utilisé' : '✅ Valide'}</p>
-          <button onclick="downloadTicket(${n})" style="margin-top:10px; padding:10px 20px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">📥 Télécharger mon billet</button>
+          <button onclick="downloadTicket(${n})" style="margin-top:10px; padding:12px 22px; background:#1e3a8a; color:#ffffff; border:none; border-radius:10px; font-weight:700; cursor:pointer;">📥 Télécharger mon billet</button>
         </div>
       `);
     }
 
-    res.send(page("Mes billets", `<section style="max-width:420px;margin:20px auto;">
-      <h1 style="font-size:22px;">🎟️ ${e(o.event_name)}</h1>
-      <p>📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)} · Commande ${e(o.order_code)}</p>
-      <p style="background:#fef3c7;padding:10px;border-radius:8px;font-size:14px;">⚠️ <strong>Enregistrez ce lien</strong> (favoris, capture d'écran, message à vous-même). Il est votre seul accès aux billets.</p>
+    res.send(page("Mes billets", `<section style="max-width:440px;margin:20px auto;padding:0 12px;">
+      <div style="background:#dcfce7;border:2px solid #22c55e;color:#166534;padding:12px 16px;border-radius:12px;font-weight:800;text-align:center;margin-bottom:14px;">✅ Paiement confirmé — vos billets sont prêts</div>
+      <div style="background:#1e3a8a;color:#ffffff;border-radius:16px;padding:18px 20px;margin-bottom:14px;">
+        <h1 style="font-size:22px;margin:0 0 8px;color:#ffffff;">🎟️ ${e(o.event_name)}</h1>
+        <div style="font-size:14px;line-height:1.7;opacity:.95;">📅 ${e(fmtDate(o.event_date))}<br>📍 ${e(o.venue)}<br>👤 ${e(o.buyer_name)} · Commande <strong>${e(o.order_code)}</strong></div>
+      </div>
+      <p style="background:#fffbeb;border:1px solid #f59e0b;color:#78350f;padding:12px;border-radius:10px;font-size:14px;">⚠️ <strong>Enregistrez ce lien</strong> (favoris, capture d'écran, message à vous-même). Il est votre seul accès aux billets.</p>
       ${items.join('')}
     </section>
     ${downloadTicketScript()}
@@ -871,14 +904,14 @@ async function clearScanSession(req, res, agentId) {
 router.get('/scan', async (req, res) => {
   noStore(res);
   const err = req.query.err ? `<p style="color:#b91c1c;font-weight:bold;">${e(String(req.query.err).slice(0, 150))}</p>` : '';
-  res.send(page("Scanner - Connexion", `<section class="card" style="max-width:420px;margin:40px auto;text-align:center;">
-    <h1>📷 Scanner un billet</h1>
+  res.send(page("Scanner - Connexion", `<section style="max-width:420px;margin:40px auto;padding:28px;text-align:center;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;box-shadow:0 8px 24px rgba(15,23,42,.10);">
+    <h1 style="color:#0f172a;">📷 Scanner un billet</h1>
     <p style="color:#64748b;font-size:14px;">Entrez votre code agent pour accéder au scanner.</p>
     ${err}
     <form method="POST" action="/scan/login">
       <label>Code agent (8 caractères)</label>
-      <input name="code" required maxlength="20" style="text-align:center;font-size:20px;letter-spacing:3px;text-transform:uppercase;font-family:monospace;" autocomplete="off">
-      <button class="button" type="submit" style="margin-top:12px;width:100%;">Se connecter</button>
+      <input name="code" required maxlength="20" style="width:100%;padding:14px;border:2px solid #cbd5e1;border-radius:12px;box-sizing:border-box;margin-top:6px;text-align:center;font-size:20px;letter-spacing:3px;text-transform:uppercase;font-family:monospace;" autocomplete="off">
+      <button type="submit" style="margin-top:14px;width:100%;padding:14px;background:#1e3a8a;color:#ffffff;border:none;border-radius:12px;font-weight:800;font-size:16px;cursor:pointer;">Se connecter</button>
     </form>
   </section>`, null));
 });
@@ -939,14 +972,14 @@ router.get('/scan/board', requireScanAgent, async (req, res) => {
   } else if (activeDays.length === 1) {
     const d = activeDays[0];
     const graceNote = d.is_today ? '' : ' 🌙 (en grâce après minuit)';
-    dayBanner = `<div style="background:#8b5cf6;color:white;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 ${e(d.name || 'Jour')} — ${fmtDateShort(d.day_date)}${graceNote}</div>`;
+    dayBanner = `<div style="background:#1e3a8a;color:#ffffff;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 ${e(d.name || 'Jour')} — ${fmtDateShort(d.day_date)}${graceNote}</div>`;
   } else {
     const labels = activeDays.map(d => `${e(d.name || 'Jour')}${d.is_today ? '' : ' 🌙'}`).join(' + ');
-    dayBanner = `<div style="background:#8b5cf6;color:white;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 Jours actifs : ${labels}</div>`;
+    dayBanner = `<div style="background:#1e3a8a;color:#ffffff;padding:10px;border-radius:10px;margin-bottom:12px;font-weight:bold;">📅 Jours actifs : ${labels}</div>`;
   }
 
-  res.send(page("Scanner", `<section class="card" style="max-width:520px;margin:20px auto;text-align:center;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+  res.send(page("Scanner", `<section style="max-width:520px;margin:20px auto;padding:20px;text-align:center;background:#ffffff;border:1px solid #e5e7eb;border-radius:18px;box-shadow:0 8px 24px rgba(15,23,42,.10);">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #f1f5f9;">
       <div style="text-align:left;">
         <div style="font-size:12px;color:#64748b;">Agent</div>
         <div style="font-weight:bold;">${e(agent.name || 'Agent')} (${e(agent.code)})</div>
@@ -959,12 +992,12 @@ router.get('/scan/board', requireScanAgent, async (req, res) => {
     <p style="font-size:13px;color:#64748b;margin:0 0 14px;">${e(fmtDate(ev.event_date))} · ${e(ev.venue)}</p>
     ${dayBanner}
 
-    <button class="button" id="startBtn" type="button" style="margin:12px 0;">📷 Activer la caméra</button>
+    <button id="startBtn" type="button" style="margin:12px 0;width:100%;padding:14px;background:#1e3a8a;color:#ffffff;border:none;border-radius:12px;font-weight:800;font-size:16px;cursor:pointer;">📷 Activer la caméra</button>
     <div id="camBox" style="display:none;position:relative;"><video id="video" playsinline muted style="width:100%;border-radius:10px;background:#000;"></video></div>
     <canvas id="canvas" style="display:none;"></canvas>
-    <div id="result" style="margin:14px 0;padding:22px 10px;border-radius:12px;font-size:22px;font-weight:bold;background:#f3f4f6;color:#374151;">En attente d'un scan…</div>
+    <div id="result" style="margin:14px 0;padding:30px 10px;border-radius:16px;font-size:24px;font-weight:800;background:#f1f5f9;color:#334155;">En attente d'un scan…</div>
     <details><summary>Saisie manuelle du code</summary>
-      <input id="manual" placeholder="TM-XXXXXXXXXXXXXXXXXXXX" style="width:100%;margin:8px 0;text-transform:uppercase;"><button class="button" id="manualBtn" type="button">Vérifier</button></details>
+      <input id="manual" placeholder="TM-XXXXXXXXXXXXXXXXXXXX" style="width:100%;margin:8px 0;text-transform:uppercase;"><button id="manualBtn" type="button" style="padding:12px 22px;background:#1e3a8a;color:#ffffff;border:none;border-radius:10px;font-weight:700;cursor:pointer;">Vérifier</button></details>
     <p id="stats" style="font-size:14px;color:#6b7280;"></p>
   </section>
   <script src="/vendor/jsqr.js"></script>
@@ -1293,19 +1326,11 @@ async function notifyAllBuyers(eventId, subject, messageText) {
   const results = [];
   for (const b of buyers.rows) {
     let buyerSent = false, channel = null;
-    if (b.buyer_email && sendEmailInfobip) {
-      try {
-        const html = `<p>Bonjour <strong>${b.buyer_name}</strong>,</p><p>${messageText}</p><p style="margin-top:20px;color:#64748b;font-size:13px;">— L'équipe TrouveMoi</p>`;
-        const r = await sendEmailInfobip(b.buyer_email, subject, html);
-        if (r && r.success) { buyerSent = true; channel = 'email'; }
-      } catch (e) { console.error(`Erreur email à ${b.buyer_email}:`, e.message); }
-    }
-    if (!buyerSent && b.buyer_phone && sendSMS) {
-      try {
-        const r = await sendSMS(b.buyer_phone, `TrouveMoi: ${messageText}`);
-        if (r && !r.error) { buyerSent = true; channel = 'sms'; }
-      } catch (e) { console.error(`Erreur SMS à ${b.buyer_phone}:`, e.message); }
-    }
+    try {
+      const html = `<p>Bonjour <strong>${escapeHtml(b.buyer_name || '')}</strong>,</p><p>${escapeHtml(messageText)}</p><p style="margin-top:20px;color:#64748b;font-size:13px;">— L'équipe TrouveMoi</p>`;
+      const r = await notify({ phone: b.buyer_phone, email: b.buyer_email, subject, text: messageText, html, smsText: `TrouveMoi: ${messageText}` });
+      if (r && r.success) { buyerSent = true; channel = r.canal; }
+    } catch (e) { console.error('Erreur notification acheteur:', e.message); }
     if (buyerSent) sent++; else failed++;
     results.push({ name: b.buyer_name, channel, ok: buyerSent });
   }
@@ -1525,6 +1550,9 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
     archives: eventsWithStats.filter(isArchived).length
   };
 
+  const totalSold = eventsWithStats.reduce((n, ev) => n + Number(ev.stats.sold || 0), 0);
+  const totalValidated = eventsWithStats.reduce((n, ev) => n + Number(ev.stats.validated || 0), 0);
+
   const statusBadge = (ev) => {
     if (ev.status === 'cancelled') return '<span style="background:#dc2626;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">🚫 Annulé</span>';
     if (ev.status === 'closed') return '<span style="background:#64748b;color:white;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:bold;">⚫ Clôturé</span>';
@@ -1535,7 +1563,7 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
   };
 
   const typeBadge = (ev) => ev.is_private 
-    ? '<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🔒 PRIVÉ</span>' 
+    ? '<span style="background:#1e3a8a;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🔒 PRIVÉ</span>' 
     : '<span style="background:#0ea5e9;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">🌐 PUBLIC</span>';
 
   const cards = filtered.map(ev => {
@@ -1555,13 +1583,13 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
       <div style="background:white; border-radius:14px; padding:14px; margin-bottom:12px; border:1px solid #e2e8f0; box-shadow:0 2px 8px rgba(0,0,0,0.04); display:flex; gap:14px; align-items:flex-start;">
         ${ev.image_url 
           ? `<img src="${e(evImg(ev.image_url, 200))}" alt="" style="width:80px;height:80px;object-fit:cover;border-radius:10px;flex-shrink:0;">` 
-          : `<div style="width:80px;height:80px;background:linear-gradient(135deg,#8b5cf6,#6366f1);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;flex-shrink:0;">🎟️</div>`
+          : `<div style="width:80px;height:80px;background:linear-gradient(135deg,#1e3a8a,#312e81);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:32px;flex-shrink:0;">🎟️</div>`
         }
         <div style="flex:1; min-width:0;">
           <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
             ${typeBadge(ev)}
             ${statusBadge(ev)}
-            ${dayCount > 1 ? `<span style="background:#8b5cf6;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">📅 ${dayCount} JOURS</span>` : ''}
+            ${dayCount > 1 ? `<span style="background:#1e3a8a;color:white;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:bold;">📅 ${dayCount} JOURS</span>` : ''}
           </div>
           <a href="/admin/billetterie/${ev.id}" style="text-decoration:none; color:#0f172a;">
             <div style="font-weight:bold; font-size:15px; margin-bottom:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${e(ev.name)}</div>
@@ -1578,7 +1606,7 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
             <div style="width:${percent}%; height:100%; background:linear-gradient(90deg,#10b981,#059669);"></div>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e40af; color:white; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
+            <a href="/admin/billetterie/${ev.id}" style="padding:7px 14px; font-size:12px; background:#1e3a8a; color:#ffffff; border-radius:8px; text-decoration:none; font-weight:bold;">👁️ Gérer</a>
             ${canPublish ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="published"><button type="submit" style="padding:7px 14px; font-size:12px; background:#10b981; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">🚀 Publier</button></form>` : ''}
             ${ev.archived_at ? `
               <form method="POST" action="/admin/billetterie/${ev.id}/desarchiver" style="margin:0;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><button type="submit" style="padding:7px 14px; font-size:12px; background:#3b82f6; color:white; border:none; border-radius:8px; font-weight:bold; cursor:pointer;">↩️ Désarchiver</button></form>
@@ -1597,8 +1625,11 @@ router.get('/admin/billetterie', requireAdmin, requireSuperAdmin, async (req, re
   };
 
   res.send(page("Billetterie admin", `<section class="card">${adminBack}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px;">
+      ${[['🎟️ Billets vendus', totalSold, '#1e3a8a'], ['✅ Entrées validées', totalValidated, '#047857'], ['🟢 Événements en ligne', counts.published, '#0f172a']].map(k => `<div style="background:#ffffff;border:1px solid #e5e7eb;border-top:4px solid ${k[2]};border-radius:14px;padding:14px;box-shadow:0 2px 8px rgba(15,23,42,.05);"><div style="font-size:12px;color:#64748b;font-weight:700;">${k[0]}</div><div style="font-size:26px;font-weight:800;color:#0f172a;">${k[1]}</div></div>`).join('')}
+    </div>
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;">
-      <h2 style="margin:0;">🎟️ Billetterie</h2>
+      <h2 style="margin:0;color:#0f172a;">🎟️ Billetterie</h2>
       <a href="/admin/billetterie/nouveau" class="button" style="margin:0; background:#1e40af;">➕ Nouvel événement</a>
     </div>
     <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
@@ -1845,7 +1876,7 @@ router.post('/admin/billetterie/creer', requireAdmin, requireSuperAdmin, upload.
     res.redirect(303, '/admin/billetterie/' + eventId);
   } catch (err) {
     console.error('create event error:', err.message);
-    res.status(500).send(page("Erreur", `<section class="card"><p>Erreur lors de la création : ${e(err.message)}</p>${adminBack}</section>`, null));
+    res.status(500).send(page("Erreur", `<section class="card"><p>Erreur lors de la création. Réessayez.</p>${adminBack}</section>`, null));
   }
 });
 
@@ -1893,19 +1924,17 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
   const invUrl = `${APP_URL}/invitation/${invSlug}`;
 
   res.send(page(ev.name, `<section class="card">${adminBack}
-    <h2>${e(ev.name)}</h2>
-    <p>📅 ${dayCount > 1 ? `${dayCount} jours` : fmtDate(ev.event_date)} · 📍 ${e(ev.venue)} · Statut : <strong>${e(ev.status)}</strong></p>
-    ${next[0] ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="display:inline;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="${next[0]}"><button class="button" type="submit">${next[1]}</button></form>` : ''}
+    <div style="background:linear-gradient(135deg,#1e3a8a,#312e81);color:#ffffff;border-radius:16px;padding:20px;margin-bottom:18px;">
+      <h2 style="margin:0 0 8px;color:#ffffff;">${e(ev.name)}</h2>
+      <div style="font-size:14px;opacity:.95;">📅 ${dayCount > 1 ? `${dayCount} jours` : fmtDate(ev.event_date)} · 📍 ${e(ev.venue)}</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><span style="background:#ffffff;color:#1e3a8a;padding:4px 12px;border-radius:999px;font-weight:800;font-size:12px;">${e(String(ev.status).toUpperCase())}</span>
+    ${next[0] ? `<form method="POST" action="/admin/billetterie/${ev.id}/statut" style="display:inline;"><input type="hidden" name="csrfToken" value="${e(csrf)}"><input type="hidden" name="status" value="${next[0]}"><button class="button" type="submit">${next[1]}</button></form>` : ''}</div>
+    </div>
 
     <h3>📊 Bilan global</h3>
-    <ul>
-      <li>Billets vendus : <strong>${s.sold}</strong> / ${ev.capacity}</li>
-      <li>Entrées validées : <strong>${s.validated}</strong></li>
-      <li>Absents : <strong>${s.sold - s.validated}</strong></li>
-      <li>Doublons : <strong>${s.duplicates}</strong></li>
-      <li>Scans invalides : <strong>${s.invalids}</strong></li>
-      <li>Recette : <strong>${e(fmtMoney(s.revenue))}</strong></li>
-    </ul>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:20px;">
+      ${[['🎟️ Vendus', s.sold + ' / ' + ev.capacity, '#1e3a8a'], ['✅ Validées', s.validated, '#047857'], ['🚶 Absents', s.sold - s.validated, '#64748b'], ['🔁 Doublons', s.duplicates, '#b45309'], ['⛔ Invalides', s.invalids, '#991b1b'], ['💰 Recette', fmtMoney(s.revenue), '#0f172a']].map(k => `<div style="background:#ffffff;border:1px solid #e5e7eb;border-top:4px solid ${k[2]};border-radius:12px;padding:12px;"><div style="font-size:11px;color:#64748b;font-weight:700;">${k[0]}</div><div style="font-size:18px;font-weight:800;color:#0f172a;">${e(String(k[1]))}</div></div>`).join('')}
+    </div>
 
     <h3>🔗 Liens à partager</h3>
     <div style="background:#f0f9ff; padding:15px; border-radius:8px; margin-bottom:15px;">
@@ -1929,7 +1958,7 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
         <p style="font-size:13px; font-weight:bold; margin-top:15px; margin-bottom:5px;">Lien d'invitation</p>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:8px;">
           <input readonly value="${e(invUrl)}" onclick="this.select()" style="flex:1; min-width:200px; font-size:13px; padding:8px;">
-          <button type="button" onclick="copyText('${e(invUrl)}')" style="padding:8px 14px; background:#8b5cf6; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold; font-size:13px;">📋 Copier</button>
+          <button type="button" onclick="copyText('${e(invUrl)}')" style="padding:8px 14px; background:#1e3a8a; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold; font-size:13px;">📋 Copier</button>
         </div>
         <details style="margin-top:8px;">
           <summary style="cursor:pointer; font-size:13px; color:#64748b;">✏️ Personnaliser le lien d'invitation</summary>
@@ -1937,7 +1966,7 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
             <input type="hidden" name="csrfToken" value="${e(csrf)}">
             <input type="hidden" name="type" value="invitation">
             <input name="slug" value="${e(ev.invitation_slug || '')}" placeholder="ex: mariage-awa" maxlength="40" pattern="[a-z0-9-]{4,40}" style="flex:1; padding:8px; border-radius:6px; border:1px solid #cbd5e1; font-size:13px;">
-            <button type="submit" style="padding:8px 14px; background:#8b5cf6; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold; font-size:13px;">Enregistrer</button>
+            <button type="submit" style="padding:8px 14px; background:#1e3a8a; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold; font-size:13px;">Enregistrer</button>
           </form>
         </details>
       ` : ''}
@@ -1945,10 +1974,10 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
 
     <h3>📅 Jours de l'événement (${dayCount})</h3>
     ${days.map(day => `
-      <div style="background:#faf5ff; padding:14px; border-radius:10px; margin-bottom:10px; border-left:4px solid #8b5cf6;">
+      <div style="background:#eff6ff; padding:14px; border-radius:10px; margin-bottom:10px; border-left:4px solid #1e3a8a;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
           <div style="flex:1; min-width:0;">
-            <strong style="color:#8b5cf6; font-size:15px;">${e(day.name || 'Jour')}</strong>
+            <strong style="color:#1e3a8a; font-size:15px;">${e(day.name || 'Jour')}</strong>
             <div style="font-size:12px; color:#64748b; margin-top:2px;">📅 ${new Date(day.day_date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
             ${day.schedule ? `<div style="font-size:12px; color:#475569; margin-top:6px; white-space:pre-line;"><strong>Programme :</strong> ${e(day.schedule)}</div>` : ''}
             ${day.invitation_quota > 0 ? `<div style="font-size:12px; color:#64748b; margin-top:4px;">🎟️ Quota invitations : <strong>${day.invitation_quota}</strong></div>` : ''}
@@ -1973,7 +2002,7 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
               <form method="POST" action="/admin/billetterie/${ev.id}/jours/${day.id}/template" enctype="multipart/form-data" style="margin-top:8px; background:white; padding:10px; border-radius:6px;">
                 <input type="hidden" name="csrfToken" value="${e(csrf)}">
                 <input type="file" name="template" accept="image/jpeg,image/png,image/webp" required style="width:100%; padding:6px; border:1px dashed #cbd5e1; border-radius:6px; font-size:12px;">
-                <button type="submit" style="padding:6px 12px; background:#8b5cf6; color:white; border:none; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; margin-top:6px;">📤 Uploader</button>
+                <button type="submit" style="padding:6px 12px; background:#1e3a8a; color:white; border:none; border-radius:6px; cursor:pointer; font-size:12px; font-weight:bold; margin-top:6px;">📤 Uploader</button>
               </form>
             </details>
           </div>
@@ -1983,8 +2012,8 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
     `).join('')}
 
     <details style="margin-bottom:15px;">
-      <summary style="cursor:pointer; color:#8b5cf6; font-weight:bold; cursor:pointer;">➕ Ajouter un jour</summary>
-      <form method="POST" action="/admin/billetterie/${ev.id}/jours" style="background:#faf5ff; padding:12px; border-radius:8px; margin-top:10px;">
+      <summary style="cursor:pointer; color:#1e3a8a; font-weight:bold; cursor:pointer;">➕ Ajouter un jour</summary>
+      <form method="POST" action="/admin/billetterie/${ev.id}/jours" style="background:#eff6ff; padding:12px; border-radius:8px; margin-top:10px;">
         <input type="hidden" name="csrfToken" value="${e(csrf)}">
         <label style="font-size:13px; font-weight:600;">Date</label>
         <input type="datetime-local" name="day_date" required style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:6px;">
@@ -1996,17 +2025,17 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
           <label style="font-size:13px; font-weight:600;">Quota invitations</label>
           <input type="number" name="invitation_quota" min="1" max="10000" value="100" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:6px;">
         ` : ''}
-        <button type="submit" class="button" style="background:#8b5cf6;">➕ Ajouter</button>
+        <button type="submit" class="button" style="background:#1e3a8a;">➕ Ajouter</button>
       </form>
     </details>
 
     <h3>🎟️ Catégories de tickets</h3>
     ${dayCount > 1 ? days.map(day => `
-      <div style="border:2px solid #8b5cf6; border-radius:12px; padding:15px; margin-bottom:12px;">
-        <div style="margin-bottom:10px;"><strong style="color:#8b5cf6;">📅 ${e(day.name || 'Jour')}</strong> <span style="font-size:12px; color:#64748b;">(${new Date(day.day_date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })})</span></div>
+      <div style="border:2px solid #1e3a8a; border-radius:12px; padding:15px; margin-bottom:12px;">
+        <div style="margin-bottom:10px;"><strong style="color:#1e3a8a;">📅 ${e(day.name || 'Jour')}</strong> <span style="font-size:12px; color:#64748b;">(${new Date(day.day_date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })})</span></div>
         ${(catsByDay[day.id] || []).map(cat => renderCategoryRow(cat, ev.id, csrf)).join('') || '<p style="color:#94a3b8; font-size:13px;">Aucune catégorie pour ce jour.</p>'}
         <details>
-          <summary style="cursor:pointer; color:#8b5cf6; font-size:13px; font-weight:bold;">➕ Ajouter une catégorie à ${e(day.name || 'ce jour')}</summary>
+          <summary style="cursor:pointer; color:#1e3a8a; font-size:13px; font-weight:bold;">➕ Ajouter une catégorie à ${e(day.name || 'ce jour')}</summary>
           ${renderCategoryForm(ev.id, csrf, day.id)}
         </details>
       </div>
@@ -2031,7 +2060,7 @@ router.get('/admin/billetterie/:id(\\d+)', requireAdmin, requireSuperAdmin, asyn
     <form method="POST" action="/admin/billetterie/${ev.id}/agents" style="background:#f8fafc; padding:12px; border-radius:8px; margin-bottom:20px;">
       <input type="hidden" name="csrfToken" value="${e(csrf)}">
       <label style="font-size:13px; font-weight:600;">Nom de l'agent</label>
-      <input name="name" required maxlength="100" placeholder="Ex: Jean Dupont" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:6px;">
+      <input name="name" required maxlength="100" placeholder="toto" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:6px;">
       <button class="button" type="submit">➕ Créer agent de scan</button>
       <p style="font-size:11px; color:#64748b; margin-top:5px;">Code à 8 caractères généré auto, affiché UNE SEULE FOIS.</p>
     </form>
@@ -2205,7 +2234,7 @@ function renderCategoryRow(cat, evId, csrf) {
           <input type="hidden" name="csrfToken" value="${e(csrf)}">
           ${cat.template_url ? `<img src="${e(cat.template_url)}" style="width:100%; max-width:200px; border-radius:6px; margin-bottom:6px; display:block;">` : ''}
           <input type="file" name="template" accept="image/jpeg,image/png,image/webp" required style="width:100%; padding:4px; border:1px dashed #cbd5e1; border-radius:6px; font-size:11px;">
-          <button type="submit" style="padding:4px 10px; background:#8b5cf6; color:white; border:none; border-radius:6px; cursor:pointer; font-size:11px; margin-top:4px;">📤 Uploader</button>
+          <button type="submit" style="padding:4px 10px; background:#1e3a8a; color:white; border:none; border-radius:6px; cursor:pointer; font-size:11px; margin-top:4px;">📤 Uploader</button>
         </form>
       </details>
     </div>
@@ -2230,7 +2259,7 @@ function renderCategoryForm(evId, csrf, dayId) {
       <textarea name="description" maxlength="500" rows="2" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:6px;"></textarea>
       <label style="font-size:13px; font-weight:600;">Modèle de ticket pour cette catégorie (optionnel)</label>
       <input type="file" name="template" accept="image/jpeg,image/png,image/webp" style="width:100%; padding:8px; border:1px dashed #cbd5e1; border-radius:8px; background:#f8fafc; margin-bottom:6px;">
-      <button type="submit" class="button" style="background:#8b5cf6;">➕ Créer la catégorie</button>
+      <button type="submit" class="button" style="background:#1e3a8a;">➕ Créer la catégorie</button>
     </form>
   `;
 }
@@ -3072,7 +3101,7 @@ router.get('/admin/billetterie/:id(\\d+)/participants-jour/:dayId(\\d+).csv', re
         <input type="number" name="quantity" min="1" max="10" value="1" required style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
 
         <label style="font-size:13px; font-weight:600;">Nom du spectateur *</label>
-        <input type="text" name="buyer_name" required maxlength="100" placeholder="Ex: Jean Dupont" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
+        <input type="text" name="buyer_name" required maxlength="100" placeholder="toto" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
 
         <label style="font-size:13px; font-weight:600;">Téléphone (optionnel)</label>
         <input type="tel" name="buyer_phone" maxlength="20" placeholder="01XXXXXXXX" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:10px;">
@@ -4309,7 +4338,7 @@ router.get('/invitation/:token', async (req, res) => {
                 <form method="POST" action="/invitation/${e(token)}/inscrire" style="margin-top:10px;">
                   <input type="hidden" name="day_id" value="${day.id}">
                   <label style="font-size:13px; font-weight:bold;">Nom complet *</label>
-                  <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:8px;">
+                  <input name="full_name" required maxlength="150" autocomplete="name" placeholder="toto" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:8px;">
                   <label style="font-size:13px; font-weight:bold;">Téléphone *</label>
                   <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" style="width:100%; padding:10px; border-radius:8px; border:1px solid #cbd5e1; margin-bottom:8px;">
                   <button class="button" type="submit" style="width:100%; background:#8b5cf6;">Recevoir mon invitation</button>
@@ -4329,7 +4358,7 @@ router.get('/invitation/:token', async (req, res) => {
         <form method="POST" action="/invitation/${e(token)}/inscrire">
           ${days.length === 1 ? `<input type="hidden" name="day_id" value="${days[0].id}">` : ''}
           <label>Nom complet *</label>
-          <input name="full_name" required maxlength="150" autocomplete="name" placeholder="Ex: Jean Dupont">
+          <input name="full_name" required maxlength="150" autocomplete="name" placeholder="toto">
           <label>Téléphone (pour recevoir votre QR code) *</label>
           <input name="phone" required maxlength="20" pattern="01[0-9]{8}" inputmode="tel" placeholder="01XXXXXXXX" autocomplete="tel">
           <button class="button" type="submit" style="width:100%; margin-top:12px;">Recevoir mon invitation</button>
