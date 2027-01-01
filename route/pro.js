@@ -1241,22 +1241,8 @@ if (smsResult?.error) {
         <input type="number" id="rc-montant" min="100" step="100" value="${montant}" style="width:100%; box-sizing:border-box; padding:14px; font-size:20px; font-weight:bold; border:2px solid #10b981; border-radius:10px; margin-bottom:20px;">
 
         <div style="font-weight:bold; margin-bottom:10px;">Choisissez votre moyen de paiement</div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
-          <button type="button" id="m-saspay" onclick="choisir('saspay')" style="padding:18px 10px; border:2px solid #e2e8f0; background:#fff; border-radius:12px; font-weight:bold; cursor:pointer;">📱 Saspay<br><span style="font-size:12px; color:#64748b; font-weight:normal;">Mobile Money</span></button>
-          <button type="button" id="m-kkiapay" onclick="choisir('kkiapay')" style="padding:18px 10px; border:2px solid #e2e8f0; background:#fff; border-radius:12px; font-weight:bold; cursor:pointer;">💳 Kkiapay<br><span style="font-size:12px; color:#64748b; font-weight:normal;">Mobile Money / Carte</span></button>
-        </div>
-
-        <div id="bloc-saspay" style="display:none; background:#f8fafc; padding:16px; border-radius:12px; margin-bottom:16px;">
-          <div style="font-weight:bold; margin-bottom:8px;">Réseau</div>
-          <div style="display:flex; gap:10px; margin-bottom:12px;">
-            ${networks.map(([v, l], i) => `<label style="flex:1; text-align:center; border:2px solid #e2e8f0; border-radius:10px; padding:10px 4px; cursor:pointer; background:#fff;"><input type="radio" name="rc-network" value="${v}" ${i === 0 ? "checked" : ""}> ${l}</label>`).join("")}
-          </div>
-          <input type="tel" id="rc-phone" placeholder="Numéro Mobile Money (01XXXXXXXX)" maxlength="10" value="${escapeHtml(String(pro.phone || "").replace(/^\+?229/, ""))}" style="width:100%; box-sizing:border-box; padding:12px; border:1px solid #cbd5e1; border-radius:8px;">
-          <button type="button" id="btn-saspay" onclick="payerSaspay()" style="width:100%; margin-top:12px; padding:14px; background:#10b981; color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:16px; cursor:pointer;">Payer avec Saspay</button>
-        </div>
-        <div id="bloc-kkiapay" style="display:none; margin-bottom:16px;">
-          <button type="button" onclick="payerKkiapay()" style="width:100%; padding:14px; background:#1e3a8a; color:#fff; border:none; border-radius:10px; font-weight:bold; font-size:16px; cursor:pointer;">Payer avec Kkiapay</button>
-        </div>
+        <button type="button" id="m-saspay" onclick="choisirSaspay()" style="display:flex; align-items:center; gap:14px; width:100%; box-sizing:border-box; text-align:left; padding:16px; margin:0 0 12px; border:2px solid #10b981; background:#ecfdf5; color:#065f46; border-radius:12px; font-weight:bold; font-size:16px; cursor:pointer;"><span style="font-size:28px;">📱</span><span style="flex:1;">Payer avec Saspay<br><span style="font-size:12px; font-weight:normal; color:#047857;">MTN, Moov, Celtiis — confirmation sur votre téléphone</span></span><span>›</span></button>
+        <button type="button" id="m-kkiapay" onclick="payerKkiapay()" style="display:flex; align-items:center; gap:14px; width:100%; box-sizing:border-box; text-align:left; padding:16px; margin:0 0 12px; border:2px solid #1e3a8a; background:#eff6ff; color:#1e3a8a; border-radius:12px; font-weight:bold; font-size:16px; cursor:pointer;"><span style="font-size:28px;">💳</span><span style="flex:1;">Payer avec Kkiapay<br><span style="font-size:12px; font-weight:normal; color:#1d4ed8;">Mobile Money ou carte — ouvre l'interface Kkiapay</span></span><span>›</span></button>
         <p style="text-align:center; margin-top:16px;"><a href="${next}" style="color:#64748b;">← Annuler</a></p>
       </section>
 
@@ -1266,12 +1252,6 @@ if (smsResult?.error) {
         var PRO_ID = ${Number(pro.id)};
         var soldeAvant = ${Number(pro.recharge_balance || 0)};
         function montant() { return parseInt(document.getElementById('rc-montant').value, 10) || 0; }
-        function choisir(m) {
-          ['saspay', 'kkiapay'].forEach(function (k) {
-            document.getElementById('bloc-' + k).style.display = k === m ? 'block' : 'none';
-            document.getElementById('m-' + k).style.borderColor = k === m ? '#10b981' : '#e2e8f0';
-          });
-        }
         function montantOk() {
           if (montant() < 100) { Swal.fire({ icon: 'error', title: 'Montant invalide', text: 'Le montant minimum est de 100 FCFA.', confirmButtonColor: '#ef4444' }); return false; }
           return true;
@@ -1290,21 +1270,27 @@ if (smsResult?.error) {
         }
         addSuccessListener(function (r) { if (r && r.transactionId) location.href = '/mon-espace-pro/solde/verifier?transaction_id=' + encodeURIComponent(r.transactionId); });
         addFailedListener(function () { Swal.fire({ icon: 'error', title: 'Paiement échoué', text: 'Le paiement n\\'a pas abouti. Aucun montant n\\'a été débité.', confirmButtonColor: '#ef4444' }); });
-        async function payerSaspay() {
+        async function choisirSaspay() {
           if (!montantOk()) return;
-          var phone = document.getElementById('rc-phone').value.trim();
-          if (!/^01[0-9]{8}$/.test(phone)) { Swal.fire({ icon: 'error', title: 'Numéro invalide', text: 'Entrez un numéro au format 01XXXXXXXX.', confirmButtonColor: '#ef4444' }); return; }
-          var btn = document.getElementById('btn-saspay'); btn.disabled = true; btn.innerText = '⏳ Traitement...';
+          var res = await Swal.fire({
+            title: 'Paiement Saspay', confirmButtonText: 'Payer ' + montant().toLocaleString('fr-FR') + ' FCFA', confirmButtonColor: '#10b981', showCancelButton: true, cancelButtonText: 'Retour', focusConfirm: false,
+            html: '<select id="sw-net" class="swal2-select" style="width:80%;margin:10px auto;"><option value="mtn_bj">MTN</option><option value="moov_bj">Moov</option><option value="celtiis_bj">Celtiis</option></select><input id="sw-phone" class="swal2-input" type="tel" maxlength="10" placeholder="Numéro Mobile Money (01XXXXXXXX)" value="${escapeHtml(String(pro.phone || "").replace(/^\+?229/, ""))}">',
+            preConfirm: function () {
+              var ph = document.getElementById('sw-phone').value.trim();
+              if (!/^01[0-9]{8}$/.test(ph)) { Swal.showValidationMessage('Entrez un numéro au format 01XXXXXXXX.'); return false; }
+              return { phone: ph, network: document.getElementById('sw-net').value };
+            }
+          });
+          if (!res.isConfirmed) return;
           try {
             var r = await fetch('/api/paiement/saspay/initier', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-              montant: montant(), telephone: '+229' + phone, nom: ${JSON.stringify(pro.full_name || "Pro")}, email: ${JSON.stringify(pro.contact_email || "")},
-              network: document.querySelector('input[name="rc-network"]:checked').value, description: 'RECHARGE|' + PRO_ID }) });
+              montant: montant(), telephone: '+229' + res.value.phone, nom: ${JSON.stringify(pro.full_name || "Pro")}, email: ${JSON.stringify(pro.contact_email || "")},
+              network: res.value.network, description: 'RECHARGE|' + PRO_ID }) });
             var d = await r.json();
             if (!d.ok) throw new Error(d.error || 'Échec');
             Swal.fire({ icon: 'info', title: 'Confirmez sur votre téléphone', text: 'Entrez votre code secret Mobile Money pour valider.', showConfirmButton: false, allowOutsideClick: false, didOpen: function () { Swal.showLoading(); } });
             attendre(0);
           } catch (e) {
-            btn.disabled = false; btn.innerText = 'Payer avec Saspay';
             Swal.fire({ icon: 'error', title: 'Paiement échoué', text: e.message || 'Échec de l\\'initiation.', confirmButtonColor: '#ef4444' });
           }
         }
@@ -1319,7 +1305,6 @@ if (smsResult?.error) {
           } catch (e) {}
           setTimeout(function () { attendre(n + 1); }, 4000);
         }
-        choisir('saspay');
       </script>
     `, pro));
   });

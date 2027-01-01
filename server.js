@@ -1830,7 +1830,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         if (!pr.rows.length) return res.status(400).json({ ok: false, error: "Promotion introuvable." });
         montantSecurise = { 3: 2000, 7: 3000, 15: 5000, 30: 8000 }[pr.rows[0].duration_days] || 2000;
       } else {
-        if (refId !== connected.pro.id) return res.status(403).json({ ok: false, error: "Accès refusé." });
+        if (refId !== Number(connected.pro.id)) { console.warn("[SASPAY_INIT] refus: refId", refId, "pro", connected.pro.id); return res.status(403).json({ ok: false, error: "Accès refusé." }); }
         if (desc.startsWith("RENOUVELLEMENT|")) {
           const ag = await pool.query(`SELECT COUNT(*)::int AS n FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND closed_at IS NULL AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [connected.pro.id]);
           montantSecurise = (ag.rows[0].n + 1) * 600;
