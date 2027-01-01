@@ -1220,7 +1220,7 @@ img { max-width: 100%; }
         .pro-meta { font-size: 13px; color: #64748b; font-weight: 500; }
         .pro-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
         .pro-actions a { padding: 10px; font-size: 13px; border-radius: 10px; margin: 0; text-align: center; font-weight: 600; }
-        .pro-profile-link { grid-column: span 2; background: #6d28d9; color: #ffffff; font-weight: 700; }
+        .pro-profile-link { grid-column: span 2; background: #ffffff; color: #1e3a8a; border: 2px solid #1e3a8a; font-weight: 700; }
         .badge { display: inline-block; padding: 6px 12px; border-radius: 30px; font-size: 12px; font-weight: 700; text-transform: uppercase; }
         .kyc-tick { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; background: #3b82f6; color: white; border-radius: 50%; font-size: 11px; font-weight: bold; margin-left: 6px; vertical-align: middle; box-shadow: 0 2px 5px rgba(59,130,246,0.4); }
         .kyc-tick-lg { width: 24px; height: 24px; font-size: 14px; margin-left: 8px; }
