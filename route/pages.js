@@ -331,7 +331,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     <div class="pro-meta">📍 ${escapeHtml(person.city)}</div>
     ${hasCoords && person.latitude != null && person.longitude != null ? `<div style="display:inline-block; margin:4px 0; background:#dbeafe; color:#1e3a8a; font-weight:700; font-size:12px; padding:3px 10px; border-radius:999px;">📏 à ${formatDistanceKm(lat, lng, Number(person.latitude), Number(person.longitude))}</div>` : ""}
     <div class="pro-actions" style="margin-top:10px;">
-      <a href="/pro/${person.id}" class="button" style="grid-column: span 2; background:#1e3a8a; color:#ffffff;">Voir le profil</a>
+      <a href="/pro/${person.id}" class="button" style="grid-column: span 2; background:#6d28d9; color:#ffffff;">Voir le profil</a>
     </div>
   </article>
 `).join("")}</div>`;

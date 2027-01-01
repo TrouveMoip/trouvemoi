@@ -93,8 +93,8 @@ module.exports = function(pool, page, getConnectedPro, upload, uploadToCloudinar
             <label class="fancy-label">N° Téléphone *</label>
             <input name="phone" id="input_phone" type="tel" required maxlength="30" placeholder="01XXXXXXXX" pattern="01[0-9]{8}" class="fancy-input">
 
-            <label class="fancy-label">Adresse E-mail (facultatif)</label>
-            <input name="contact_email" id="contact_email" type="email" maxlength="254" placeholder="toto@exemple.com" class="fancy-input">
+            <label class="fancy-label">Adresse E-mail *</label>
+            <input name="contact_email" id="contact_email" type="email" required maxlength="254" placeholder="toto@exemple.com" class="fancy-input">
             
             <div style="background:#eff6ff; padding:20px; border-radius:16px; margin-top:10px; border:1px dashed #93c5fd;">
               <label style="margin-top:0; color:#1e3a8a; font-weight:bold; display:flex; align-items:center; gap:8px;">
@@ -582,7 +582,17 @@ function toggleWaField(show) {
     const lat = Number(latitude) || null;
     const lng = Number(longitude) || null;
 
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(contact_email || "").trim());
+    if (!emailOk) {
+      return res.status(400).send(page("Erreur", "<h2>L'adresse e-mail est obligatoire et doit être valide.</h2><a href='javascript:history.back()'>Retour</a>", null));
+    }
+    const refInput = String(referred_by || "").trim().toLowerCase();
+
     try {
+      if (refInput) {
+        const par = await pool.query(`SELECT 1 FROM professional_applications WHERE LOWER(referral_code) = $1`, [refInput]);
+        if (!par.rows.length) return res.status(400).send(page("Erreur", "<h2>Code de parrainage inconnu. Vérifiez-le ou laissez le champ vide.</h2><a href='javascript:history.back()'>Retour</a>", null));
+      }
       const codeValide = await verifyOTP(phone, otpCode);
       if (!codeValide) {
         return res.status(400).send(page("Erreur", "<h2>Code SMS invalide ou expiré. Veuillez recommencer.</h2><a href='/devenir-professionnel'>Retour</a>", null));
@@ -616,7 +626,7 @@ function toggleWaField(show) {
         [
           full_name, company_name || null, phone, phone_public === 'yes', npi, city, neighborhood || null, profession,
           service_description, experience || null, service_area || null, availability || null, contact_preference, contact_email || null, whatsapp_number || null,
-          referred_by || null, type_lieu || 'ambulant', adresse_exacte || null, lat, lng, horaires_json,
+          refInput || null, type_lieu || 'ambulant', adresse_exacte || null, lat, lng, horaires_json,
           p1.secure_url, p2.secure_url, p3.secure_url, trackingCode, 
           BYPASS_PAYMENT ? 'pending' : 'payment_pending', 
           BYPASS_PAYMENT ? 'paid' : 'unpaid',
