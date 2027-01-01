@@ -1932,9 +1932,11 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
       }
       return res.json({ ok: true, status: data.data ? data.data.status : 'PENDING' });
     } else {
-      console.error("Erreur initiation SasPay :", data);
-      journalPaiement({ provider: "saspay", status: "echec", kind: desc.split("|")[0], amount: montantSecurise, message: "Initiation refusée : " + ((data.error && data.error.message) || response.status), clientIp: req.ip });
-      return res.status(400).json({ ok: false, error: data.error?.message || "Échec de l'initiation." });
+      console.error("Erreur initiation SasPay :", response.status, JSON.stringify(data).slice(0, 600));
+      const flat = (v) => typeof v === "string" ? v : Array.isArray(v) ? v.map(flat).join(" ") : v && typeof v === "object" ? Object.entries(v).map(([k, x]) => k + " : " + flat(x)).join(" ; ") : String(v || "");
+      const detail = flat((data && (data.error || data.detail || data.message || data.errors)) || data).slice(0, 300);
+      journalPaiement({ provider: "saspay", status: "echec", kind: desc.split("|")[0], amount: montantSecurise, message: "Initiation refusée (HTTP " + response.status + ") : " + detail, clientIp: req.ip });
+      return res.status(400).json({ ok: false, error: detail || "Échec de l'initiation." });
     }
 
   } catch (error) {

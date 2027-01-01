@@ -213,12 +213,12 @@ ${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_da
   </a>
 ` : ""}
   <div style="flex: 1 1 380px;">
-    <div style="background: #fef3c7; color: #92400e; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros actifs vérifiés</div>
-    <h1 style="font-size: 40px; color: #0f172a; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #1e3a8a;">qu'il vous faut.</span></h1>
-    <p style="color: #475569; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
+    <div style="background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; padding: 6px 16px; border-radius: 20px; font-weight: 800; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros actifs vérifiés</div>
+    <h1 style="font-size: 42px; line-height: 1.15; letter-spacing: -0.5px; font-weight: 900; color: #0f172a; margin: 0 0 14px;">Trouvez le professionnel <span style="color: #1e3a8a; border-bottom: 5px solid #fbbf24;">qu'il vous faut.</span></h1>
+    <p style="color: #334155; font-size: 17px; line-height: 1.6; margin-bottom: 26px; max-width: 480px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
     <a href="/recherche" class="button" style="background:#16a34a; color:white; padding:16px 36px; font-size:17px; border-radius:14px; margin:0; display:inline-block;">🔍 Rechercher un professionnel</a>
     <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#475569; font-size:13px; font-weight:600;">
-      <span>🛡️ Profils vérifiés</span><span>⭐ Avis clients</span><span>📞 Contact direct</span>
+      <span style="background:#f1f5f9; border:1px solid #e2e8f0; color:#0f172a; padding:7px 14px; border-radius:99px;">🛡️ Profils vérifiés</span><span style="background:#f1f5f9; border:1px solid #e2e8f0; color:#0f172a; padding:7px 14px; border-radius:99px;">⭐ Avis clients</span><span style="background:#f1f5f9; border:1px solid #e2e8f0; color:#0f172a; padding:7px 14px; border-radius:99px;">📞 Contact direct</span>
     </div>
   </div>
   <div style="flex: 1 1 320px; position: relative; min-height: 340px;">
