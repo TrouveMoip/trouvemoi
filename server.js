@@ -22,6 +22,17 @@ async function journalPaiement({ provider, reference, status, kind, amount, proI
   } catch (e) { console.error("Journal paiement :", e.message); }
 }
 
+// Finalise un paiement SasPay réussi : journal (initié -> réussi) + intention traitée.
+async function finaliserPaiementSaspay(paymentId, verification, description) {
+  const kind = String(description || "").split("|")[0];
+  const refId = parseInt(String(description || "").split("|")[1], 10);
+  // La ligne "initié" de ce paiement devient "réussi" (une seule ligne par paiement)
+  const promoted = await pool.query(`UPDATE payment_journal SET status = 'succes', reference = $1, amount = $2, message = $3 WHERE provider = 'saspay' AND reference = $4 AND status = 'initie' AND NOT EXISTS (SELECT 1 FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'succes')`, [String(paymentId), Math.floor(Number(verification.amount || 0)), "Paiement confirmé et enregistré (" + kind + ")", "init-" + paymentId]).catch((e) => { console.error("Journal promotion :", e.message); return { rowCount: 0 }; });
+  if (!promoted.rowCount) await pool.query(`DELETE FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId]).catch(() => {});
+  if (!promoted.rowCount) await journalPaiement({ provider: "saspay", reference: paymentId, status: "succes", kind, amount: verification.amount, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(kind) && Number.isInteger(refId) ? refId : null, message: description });
+  await pool.query(`UPDATE saspay_intents SET processed = TRUE, status = 'SUCCESS' WHERE payment_id = $1`, [String(paymentId)]).catch(() => {});
+}
+
 // Rattrapage : si le webhook n'arrive pas, on interroge Saspay pour chaque paiement en attente
 async function reconcileSaspay() {
   try {
@@ -42,17 +53,24 @@ async function reconcileSaspay() {
 async function processSaspayPayment(paymentId, descHint, signedHint) {
   let description = String(descHint || "");
   try {
+    // Montant de référence : celui enregistré à l'initiation côté serveur.
+    // SasPay renvoie `requested_amount` (pas `amount`) dans /payments/{id}/verify/.
+    let montantIntention = 0;
+    try {
+      const it = await pool.query(`SELECT amount FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
+      if (it.rows.length && it.rows[0].amount) montantIntention = Number(it.rows[0].amount);
+    } catch (e) {}
     let verification = await verifySasPayTransaction(paymentId);
+    const montantRetenu = montantIntention > 0
+      ? montantIntention
+      : (Number(verification.amount || 0) > 0 ? Number(verification.amount) : Number((signedHint && signedHint.amount) || 0));
     if (!verification.success && signedHint && signedHint.success) {
       // Le webhook est signé (HMAC) : on s'y fie quand l'API de vérification répond encore "pending".
       // Le montant retenu est celui enregistré à l'initiation côté serveur, jamais celui du client.
-      let amt = Number(signedHint.amount || 0);
-      try {
-        const it = await pool.query(`SELECT amount FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
-        if (it.rows.length && it.rows[0].amount) amt = Number(it.rows[0].amount);
-      } catch (e) {}
-      if (amt >= 100) verification = { success: true, status: signedHint.status, amount: amt, description: signedHint.description || "", email: null, method: "mobile_money" };
+      if (montantRetenu >= 100) verification = { success: true, status: signedHint.status, amount: montantRetenu, description: signedHint.description || "", email: null, method: "mobile_money" };
     }
+    // On normalise le montant pour tous les traitements qui suivent (don, recharge, abonnement...).
+    verification.amount = montantRetenu;
     if (!verification.success) {
       console.warn("[SASPAY_WEBHOOK] paiement non vérifié:", paymentId, verification.status || "");
       return { received: true, verified: false, status: verification.status };
@@ -161,6 +179,7 @@ async function processSaspayPayment(paymentId, descHint, signedHint) {
     );
     if (!claimed.rows.length) {
       await client.query("ROLLBACK");
+      await finaliserPaiementSaspay(paymentId, verification, description);
       console.log("RECHARGE: transaction déjà utilisée", paymentId);
       return { received: true, already: true };
     }
@@ -200,6 +219,7 @@ async function processSaspayPayment(paymentId, descHint, signedHint) {
     const pro = updated.rows[0];
     const msg = `Votre recharge de ${amount.toLocaleString('fr-FR')} FCFA a été créditée. Nouveau solde : ${updated.rows[0].recharge_balance.toLocaleString('fr-FR')} FCFA.`;
     await notify({ phone: pro.phone, whatsapp: pro.whatsapp_number, email: pro.contact_email, subject: "Recharge confirmée", text: msg, html: `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`, smsText: msg }).catch(() => {});
+    await finaliserPaiementSaspay(paymentId, verification, description);
 
     return { received: true, processed: true };
   } catch (e) {
@@ -210,13 +230,7 @@ async function processSaspayPayment(paymentId, descHint, signedHint) {
     client.release();
   }
 }
-    const kind = description.split("|")[0];
-    const refId = parseInt(description.split("|")[1], 10);
-    // La ligne "initié" de ce paiement devient "réussi" (une seule ligne par paiement)
-    const promoted = await pool.query(`UPDATE payment_journal SET status = 'succes', reference = $1, amount = $2, message = $3 WHERE provider = 'saspay' AND reference = $4 AND status = 'initie' AND NOT EXISTS (SELECT 1 FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'succes')`, [String(paymentId), Math.floor(Number(verification.amount || 0)), "Paiement confirmé et enregistré (" + kind + ")", "init-" + paymentId]).catch((e) => { console.error("Journal promotion :", e.message); return { rowCount: 0 }; });
-    if (!promoted.rowCount) pool.query(`DELETE FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId]).catch(() => {});
-    if (!promoted.rowCount) journalPaiement({ provider: "saspay", reference: paymentId, status: "succes", kind, amount: verification.amount, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(kind) && Number.isInteger(refId) ? refId : null, message: description });
-    pool.query(`UPDATE saspay_intents SET processed = TRUE, status = 'SUCCESS' WHERE payment_id = $1`, [String(paymentId)]).catch(() => {});
+    await finaliserPaiementSaspay(paymentId, verification, description);
     return { received: true, processed: true, description };
   } catch (error) {
     console.error("Erreur traitement SasPay :", error.message);
@@ -255,7 +269,7 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
     const okEvent = ["SUCCESS", "SUCCESSFUL", "COMPLETED", "PAID", "APPROVED"].includes(evStatus) || /(success|completed|paid)/.test(evName) && !/fail/.test(evName);
     console.log("[SASPAY_WEBHOOK] reçu", paymentId, evName, evStatus);
     pool.query(`UPDATE payment_journal SET message = $2 WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId, "Paiement initié. Webhook Saspay reçu (" + (evName || "événement") + " / " + (evStatus || "statut non précisé") + ")"]).catch(() => {});
-    const result = await processSaspayPayment(paymentId, description, { success: okEvent, status: evStatus || evName, amount: Number(body.amount || (body.data && body.data.amount) || 0), description });
+    const result = await processSaspayPayment(paymentId, description, { success: okEvent, status: evStatus || evName, amount: Number(body.amount || body.requested_amount || (body.data && (body.data.requested_amount || body.data.amount)) || 0), description });
     if (!result.processed) {
       pool.query(`UPDATE payment_journal SET message = $2 WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId, "Webhook reçu (" + evStatus + ") mais non traité : " + JSON.stringify({ verified: result.verified, status: result.status, unknown: result.unknown, error: result.error })]).catch(() => {});
     }
@@ -934,7 +948,9 @@ async function verifySasPayTransaction(paymentId) {
     return {
       success: ["SUCCESS", "SUCCESSFUL", "COMPLETED", "PAID", "APPROVED"].includes(String(transaction.status || "").toUpperCase()),
       status: transaction.status,
-      amount: Number(transaction.amount || 0),
+      amount: [transaction.requested_amount, transaction.amount, transaction.net_amount]
+        .map((v) => Number(v))
+        .find((n) => Number.isFinite(n) && n > 0) || 0,
       reference: transaction.reference || paymentId,
       description: transaction.description || "",
       email: (transaction.customer && transaction.customer.email) || transaction.customer_email || null,
@@ -1931,7 +1947,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         "Idempotency-Key": idempotencyKey
       },
       body: JSON.stringify({
-        amount: String(montantSecurise), 
+        amount: Number(montantSecurise).toFixed(2), 
         currency: "XOF",
         country: "BJ",
         description: desc || "Paiement TrouveMoi",
@@ -1953,7 +1969,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
       const pid = d0.payment_id || d0.id || d0.transaction_id || d0.reference || data.payment_id || data.id;
       journalPaiement({ provider: "saspay", reference: pid ? "init-" + pid : null, status: "initie", kind: desc.split("|")[0], amount: montantSecurise, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(desc.split("|")[0]) ? parseInt(desc.split("|")[1], 10) || null : null, message: "Paiement initié (" + (network || "mtn_bj") + ")" + (pid ? "" : " — ATTENTION : identifiant Saspay absent de la réponse (champs : " + Object.keys(d0).join(",") + "), confirmation automatique impossible"), clientIp: req.ip });
       if (pid) {
-        pool.query(`INSERT INTO saspay_intents (payment_id, description, amount) VALUES ($1, $2, $3) ON CONFLICT (payment_id) DO NOTHING`, [String(pid), desc, montantSecurise]).catch((e) => console.error("[SASPAY_INIT] intent:", e.message));
+        await pool.query(`INSERT INTO saspay_intents (payment_id, description, amount) VALUES ($1, $2, $3) ON CONFLICT (payment_id) DO NOTHING`, [String(pid), desc, montantSecurise]).catch((e) => console.error("[SASPAY_INIT] intent:", e.message));
       } else {
         console.warn("[SASPAY_INIT] identifiant de paiement absent de la réponse, champs :", Object.keys(d0).join(","));
       }
