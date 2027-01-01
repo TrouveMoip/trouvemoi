@@ -1,5 +1,14 @@
 // Prélèvement sur le solde d'un pro : parrainage en priorité, puis solde rechargé.
 // À appeler dans une transaction ouverte (client = connexion pg avec BEGIN).
+let journalPool = null;
+function setJournalPool(p) { journalPool = p; }
+function journal(executor, status, proId, amount, description, reference, message) {
+  return executor.query(
+    `INSERT INTO payment_journal (provider, reference, status, kind, amount, pro_id, message) VALUES ('solde', $1, $2, $3, $4, $5, $6) ON CONFLICT (provider, reference, status) DO NOTHING`,
+    [String(reference || ("solde-" + proId + "-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7))), status, String(description || "").split(" ")[0].slice(0, 30), amount, proId, String(message || description || "").slice(0, 500)]
+  ).catch((e) => console.error("Journal solde :", e.message));
+}
+
 async function debitWallet(client, proId, amount, description, reference) {
   amount = Math.floor(Number(amount));
   if (!Number.isInteger(amount) || amount <= 0) throw new Error("Montant invalide");
@@ -15,6 +24,7 @@ async function debitWallet(client, proId, amount, description, reference) {
   const referral = Number(cur.rows[0].referral);
   const total = recharge + referral;
   if (total < amount) {
+    if (journalPool) await journal(journalPool, "echec", proId, amount, description, null, "Fonds insuffisants : " + description + " (solde " + total + " F, manque " + (amount - total) + " F)");
     return { ok: false, reason: "insufficient", balance: total, missing: amount - total };
   }
 
@@ -34,6 +44,7 @@ async function debitWallet(client, proId, amount, description, reference) {
     [proId, amount, recharge - fromRecharge, referral - fromReferral, description, reference || null]
   );
 
+  await journal(client, "succes", proId, amount, description, reference, description + " (parrainage " + fromReferral + " F, rechargé " + fromRecharge + " F)");
   return {
     ok: true,
     fromReferral,
@@ -43,4 +54,4 @@ async function debitWallet(client, proId, amount, description, reference) {
   };
 }
 
-module.exports = { debitWallet };
+module.exports = { debitWallet, setJournalPool };

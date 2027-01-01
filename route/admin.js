@@ -57,7 +57,6 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       { href: "/admin/qrcode", label: "📱 QR Code", badge: 0 },
       { href: "/admin/scanner", label: "📷 Scanner", badge: 0 },
       { href: "/admin/billetterie", label: "🎟️ Billetterie", badge: 0 },
-      { href: "/admin/notifications", label: "📨 Notifications", badge: notificationsFailed },
       { href: "/admin/mon-profil", label: "👤 Mon Profil", badge: 0 }
     ];
 
@@ -66,7 +65,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       links.push({ href: "/admin/tresorerie", label: "🏦 Trésorerie", badge: 0 });
       links.push({ href: "/admin/rgpd", label: "🔐 RGPD", badge: gdprCount });
       links.push({ href: "/admin/exports", label: "📊 Exports CSV", badge: 0 });
-      links.push({ href: "/admin/retraits", label: "💸 Retraits", badge: withdrawalsCount });
+      links.push({ href: "/admin/journal-paiements", label: "🧾 Journal paiements", badge: 0 });
       links.push({ href: "/admin/dons", label: "❤️ Dons", badge: 0 });
       links.push({ href: "/admin/prestataires", label: "🪪 Prestataires", badge: 0 });
       links.push({ href: "/admin/admins", label: "👑 Gestion Admins", badge: 0 });
@@ -1562,10 +1561,37 @@ router.get("/abonnements/export", requireAdmin, requireSuperAdmin, async (req, r
   // DONS (Super Admin)
   // ==========================================
   router.get("/dons", requireAdmin, requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
     const csrf = getCsrf(req);
     const result = await pool.query(`SELECT * FROM global_donations ORDER BY created_at DESC`);
-    const rows = result.rows.map(d => `<tr style="border-bottom:1px solid #e5e7eb;"><td style="padding:12px;">${new Date(d.created_at).toLocaleString("fr-FR")}</td><td style="padding:12px; font-weight:bold; color:#10b981;">${d.amount} FCFA</td><td style="padding:12px;">${escapeHtml(d.donor_name)}</td></tr>`).join("");
-    res.send(page("Dons", `<h1>Dons reçus</h1>${await customAdminMenu("/admin/dons", csrf, req.adminSession.role)}<section class="card"><table style="width:100%; border-collapse:collapse;"><thead><tr style="background:#f9fafb;"><th>Date</th><th>Montant</th><th>Donateur</th></tr></thead><tbody>${rows || '<tr><td colspan="3" style="padding:24px; text-align:center; color:#64748b;">Aucun don enregistré pour le moment.</td></tr>'}</tbody></table></section>`, null));
+    const total = result.rows.reduce((t, d) => t + Number(d.amount || 0), 0);
+    const rows = result.rows.map(d => `<tr style="border-bottom:1px solid #e5e7eb;"><td style="padding:12px;">${new Date(d.created_at).toLocaleString("fr-FR")}</td><td style="padding:12px; font-weight:bold; color:#10b981;">${Number(d.amount).toLocaleString("fr-FR")} FCFA</td><td style="padding:12px;">${escapeHtml(d.donor_name)}</td><td style="padding:12px; font-size:12px; color:#64748b;">${escapeHtml(d.transaction_id || "")}</td></tr>`).join("");
+    const attempts = (await pool.query(`SELECT provider, reference, status, amount, message, created_at FROM payment_journal WHERE kind = 'DON' AND status IN ('initie', 'echec') ORDER BY created_at DESC LIMIT 30`)).rows;
+    res.send(page("Dons", `<h1>Dons reçus</h1>${await customAdminMenu("/admin/dons", csrf, req.adminSession.role)}
+      <section class="card"><div style="font-size:18px; font-weight:800; margin-bottom:12px;">Total : <span style="color:#10b981;">${total.toLocaleString("fr-FR")} FCFA</span> · ${result.rows.length} don(s)</div>
+      <div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; min-width:520px;"><thead><tr style="background:#f9fafb;"><th style="padding:12px; text-align:left;">Date</th><th style="padding:12px; text-align:left;">Montant</th><th style="padding:12px; text-align:left;">Donateur</th><th style="padding:12px; text-align:left;">Référence</th></tr></thead><tbody>${rows || '<tr><td colspan="4" style="padding:24px; text-align:center; color:#64748b;">Aucun don confirmé pour le moment.</td></tr>'}</tbody></table></div></section>
+      <section class="card"><h2 style="margin-top:0;">Tentatives de don récentes</h2><p style="font-size:13px; color:#64748b;">Dons initiés ou échoués. Un don « initié » passe en « confirmé » automatiquement dès que le paiement est vérifié auprès du fournisseur.</p>
+      <div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; min-width:520px; font-size:13px;"><tbody>${attempts.map(a => `<tr style="border-bottom:1px solid #e5e7eb;"><td style="padding:8px;">${new Date(a.created_at).toLocaleString("fr-FR")}</td><td style="padding:8px;">${escapeHtml(a.provider)}</td><td style="padding:8px;">${a.amount ? Number(a.amount).toLocaleString("fr-FR") + " F" : ""}</td><td style="padding:8px; color:${a.status === "echec" ? "#dc2626" : "#b45309"};">${a.status === "echec" ? "Échec" : "Initié"}</td><td style="padding:8px; color:#64748b;">${escapeHtml(a.message || "")}</td></tr>`).join("") || '<tr><td style="padding:12px; color:#64748b;">Aucune tentative.</td></tr>'}</tbody></table></div></section>`, null));
+  });
+
+  // Journal des transactions financières (réussies et échouées)
+  router.get("/journal-paiements", requireAdmin, requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const csrf = getCsrf(req);
+    const st = ["succes", "echec", "initie"].includes(req.query.statut) ? req.query.statut : null;
+    const pv = ["saspay", "kkiapay", "solde"].includes(req.query.moyen) ? req.query.moyen : null;
+    const r = await pool.query(`SELECT j.*, p.full_name, p.personal_code FROM payment_journal j LEFT JOIN professional_applications p ON p.id = j.pro_id
+      WHERE ($1::text IS NULL OR j.status = $1) AND ($2::text IS NULL OR j.provider = $2) ORDER BY j.created_at DESC LIMIT 300`, [st, pv]);
+    const badge = (x) => x === "succes" ? '<span style="background:#dcfce7; color:#166534; padding:3px 8px; border-radius:99px; font-weight:700;">✅ Réussi</span>' : x === "echec" ? '<span style="background:#fee2e2; color:#991b1b; padding:3px 8px; border-radius:99px; font-weight:700;">❌ Échec</span>' : '<span style="background:#fef3c7; color:#92400e; padding:3px 8px; border-radius:99px; font-weight:700;">⏳ Initié</span>';
+    const opt = (v, cur, l) => `<option value="${v}" ${cur === v ? "selected" : ""}>${l}</option>`;
+    res.send(page("Journal des paiements", `<h1>🧾 Journal des transactions financières</h1>${await customAdminMenu("/admin/journal-paiements", csrf, req.adminSession.role)}
+      <section class="card"><form method="GET" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px;">
+        <select name="statut" style="padding:10px; border-radius:8px;">${opt("", st, "Tous statuts")}${opt("succes", st, "Réussis")}${opt("echec", st, "Échecs")}${opt("initie", st, "Initiés")}</select>
+        <select name="moyen" style="padding:10px; border-radius:8px;">${opt("", pv, "Tous moyens")}${opt("saspay", pv, "Saspay")}${opt("kkiapay", pv, "Kkiapay")}${opt("solde", pv, "Solde")}</select>
+        <button type="submit" style="padding:10px 16px; background:#1e3a8a; color:#fff; border:none; border-radius:8px; font-weight:700;">Filtrer</button></form>
+      <div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; min-width:820px; font-size:13px;">
+        <thead><tr style="background:#f8fafc;"><th style="padding:10px; text-align:left;">Date</th><th style="padding:10px; text-align:left;">Moyen</th><th style="padding:10px; text-align:left;">Type</th><th style="padding:10px; text-align:right;">Montant</th><th style="padding:10px; text-align:left;">Statut</th><th style="padding:10px; text-align:left;">Pro</th><th style="padding:10px; text-align:left;">Référence</th><th style="padding:10px; text-align:left;">Détail</th></tr></thead>
+        <tbody>${r.rows.map(j => `<tr style="border-bottom:1px solid #e5e7eb;"><td style="padding:10px; white-space:nowrap;">${new Date(j.created_at).toLocaleString("fr-FR")}</td><td style="padding:10px;">${escapeHtml(j.provider)}</td><td style="padding:10px;">${escapeHtml(j.kind || "")}</td><td style="padding:10px; text-align:right;">${j.amount != null ? Number(j.amount).toLocaleString("fr-FR") + " F" : ""}</td><td style="padding:10px;">${badge(j.status)}</td><td style="padding:10px;">${j.pro_id ? escapeHtml((j.personal_code || "#" + j.pro_id) + " " + (j.full_name || "")) : ""}</td><td style="padding:10px; font-size:11px; color:#64748b; word-break:break-all;">${escapeHtml(j.reference)}</td><td style="padding:10px; color:#475569;">${escapeHtml(j.message || "")}</td></tr>`).join("") || '<tr><td colspan="8" style="padding:24px; text-align:center; color:#64748b;">Aucune transaction.</td></tr>'}</tbody></table></div></section>`, null));
   });
 
   // ==========================================
@@ -1837,6 +1863,7 @@ router.post("/promotions/suspendre", requireAdmin, async (req, res) => {
 // --- TABLEAU DE BORD FINANCIER ---
 // ==========================================
 router.get("/finances", requireAdmin, requireSuperAdmin, async (req, res) => {
+    res.set("Cache-Control", "no-store");
   try {
     // 1. Gestion du filtre par Année (Par défaut, l'année en cours)
     const currentYear = new Date().getFullYear();
@@ -2126,13 +2153,14 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
     
     // 1. Dernier snapshot manuel
     const lastSnap = await pool.query(`SELECT * FROM treasury_snapshots ORDER BY created_at DESC LIMIT 1`);
-    const snapshot = lastSnap.rows[0] || { kkiapay_balance: 0, bank_balance: 0, created_at: null };
-    const tresorerie = Number(snapshot.kkiapay_balance) + Number(snapshot.bank_balance);
+    const snapshot = lastSnap.rows[0] || { kkiapay_balance: 0, saspay_balance: 0, bank_balance: 0, created_at: null };
+    const tresorerie = Number(snapshot.kkiapay_balance) + Number(snapshot.saspay_balance || 0) + Number(snapshot.bank_balance);
+    res.set("Cache-Control", "no-store");
     
     // 2. Float : somme des soldes pros (recharge + parrainage)
     const floatRes = await pool.query(`
       SELECT COALESCE(SUM(COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)), 0)::int AS total
-      FROM professional_applications WHERE status = 'approved'
+      FROM professional_applications
     `);
     const float = Number(floatRes.rows[0].total);
     
@@ -2162,7 +2190,7 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
     const proBalances = (await pool.query(`
       SELECT id, personal_code, full_name, company_name, COALESCE(recharge_balance, 0)::int AS recharge, COALESCE(referral_balance, 0)::int AS referral
       FROM professional_applications
-      WHERE status = 'approved' AND (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) > 0
+      WHERE (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) > 0
       ORDER BY (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) DESC LIMIT 300`)).rows;
     const fcfa = (n) => Number(n).toLocaleString('fr-FR') + ' F';
     const catRow = (label, icon, m, t) => `<tr><td style="padding:10px;">${icon} ${label}</td><td style="padding:10px; text-align:right; font-weight:700;">${fcfa(m)}</td><td style="padding:10px; text-align:right; color:#64748b;">${fcfa(t)}</td></tr>`;
@@ -2189,6 +2217,23 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
           <tbody>${proBalances.map(b => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:10px; font-weight:700; color:#1e3a8a;">${escapeHtml(b.personal_code || "—")}</td><td style="padding:10px;">${escapeHtml(b.company_name || b.full_name)}</td><td style="padding:10px; text-align:right;">${fcfa(b.recharge)}</td><td style="padding:10px; text-align:right;">${fcfa(b.referral)}</td><td style="padding:10px; text-align:right; font-weight:800;">${fcfa(b.recharge + b.referral)}</td></tr>`).join("") || `<tr><td colspan="5" style="padding:14px; color:#64748b;">Aucun solde.</td></tr>`}</tbody>
           <tfoot><tr style="background:#faf5ff;"><td colspan="4" style="padding:10px; font-weight:800;">Total dû aux pros</td><td style="padding:10px; text-align:right; font-weight:900; color:#8b5cf6;">${fcfa(float)}</td></tr></tfoot>
         </table>
+      </div>`;
+
+    const byProvider = (await pool.query(`
+      SELECT provider,
+        COALESCE(SUM(amount) FILTER (WHERE status = 'succes'), 0)::int AS ok_total,
+        COALESCE(SUM(amount) FILTER (WHERE status = 'succes' AND created_at >= $1), 0)::int AS ok_month,
+        COUNT(*) FILTER (WHERE status = 'succes')::int AS ok_n,
+        COUNT(*) FILTER (WHERE status = 'echec')::int AS ko_n
+      FROM payment_journal GROUP BY provider`, [monthStart])).rows;
+    const providerCard = `
+      <div class="card" style="max-width:900px; margin:20px auto; overflow-x:auto;">
+        <h3 style="margin-top:0;">💳 Encaissements par moyen de paiement</h3>
+        <table style="width:100%; border-collapse:collapse; font-size:14px;">
+          <thead><tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;"><th style="padding:10px; text-align:left;">Moyen</th><th style="padding:10px; text-align:right;">Ce mois</th><th style="padding:10px; text-align:right;">Total</th><th style="padding:10px; text-align:right;">Réussis</th><th style="padding:10px; text-align:right;">Échecs</th></tr></thead>
+          <tbody>${["saspay", "kkiapay"].map(p => { const r = byProvider.find(x => x.provider === p) || { ok_total: 0, ok_month: 0, ok_n: 0, ko_n: 0 }; return `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:10px; font-weight:700;">${p === "saspay" ? "📱 Saspay" : "💳 Kkiapay"}</td><td style="padding:10px; text-align:right;">${fcfa(r.ok_month)}</td><td style="padding:10px; text-align:right;">${fcfa(r.ok_total)}</td><td style="padding:10px; text-align:right; color:#059669;">${r.ok_n}</td><td style="padding:10px; text-align:right; color:#dc2626;">${r.ko_n}</td></tr>`; }).join("")}</tbody>
+        </table>
+        <p style="font-size:12px; color:#64748b; margin-bottom:0;">Source : <a href="/admin/journal-paiements">journal des paiements</a> (depuis son activation).</p>
       </div>`;
 
     // 4. Provision impôts 25%
@@ -2221,8 +2266,9 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
       <tr style="border-bottom:1px solid #e2e8f0;">
         <td style="padding:10px; font-size:12px;">${new Date(s.created_at).toLocaleString('fr-FR')}</td>
         <td style="padding:10px; font-size:13px; text-align:right;">${Number(s.kkiapay_balance).toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:13px; text-align:right;">${Number(s.saspay_balance || 0).toLocaleString('fr-FR')} F</td>
         <td style="padding:10px; font-size:13px; text-align:right;">${Number(s.bank_balance).toLocaleString('fr-FR')} F</td>
-        <td style="padding:10px; font-size:13px; text-align:right; font-weight:bold;">${(Number(s.kkiapay_balance) + Number(s.bank_balance)).toLocaleString('fr-FR')} F</td>
+        <td style="padding:10px; font-size:13px; text-align:right; font-weight:bold;">${(Number(s.kkiapay_balance) + Number(s.saspay_balance || 0) + Number(s.bank_balance)).toLocaleString('fr-FR')} F</td>
         <td style="padding:10px; font-size:12px; color:#64748b;">${escapeHtml(s.admin_email || 'admin')}</td>
         <td style="padding:10px; font-size:12px; color:#64748b;">${escapeHtml(s.note || '')}</td>
       </tr>
@@ -2249,7 +2295,7 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
         <div style="background:#eff6ff; padding:20px; border-radius:12px; text-align:center;">
           <div style="font-size:12px; color:#64748b; text-transform:uppercase;">🏦 Trésorerie</div>
           <div style="font-size:28px; font-weight:900; color:#1e40af;">${tresorerie.toLocaleString('fr-FR')} F</div>
-          <div style="font-size:11px; color:#64748b; margin-top:5px;">Kkiapay: ${Number(snapshot.kkiapay_balance).toLocaleString('fr-FR')} · Banque: ${Number(snapshot.bank_balance).toLocaleString('fr-FR')}</div>
+          <div style="font-size:11px; color:#64748b; margin-top:5px;">Kkiapay: ${Number(snapshot.kkiapay_balance).toLocaleString('fr-FR')} · Saspay: ${Number(snapshot.saspay_balance || 0).toLocaleString('fr-FR')} · Banque: ${Number(snapshot.bank_balance).toLocaleString('fr-FR')}</div>
         </div>
         
         <div style="background:#faf5ff; padding:20px; border-radius:12px; text-align:center;">
@@ -2271,16 +2317,20 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
         </div>
       </div>
       
-      ${revenueCard}
+      ${revenueCard}${providerCard}
       <!-- FORMULAIRE MISE À JOUR TRÉSORERIE -->
       <div class="card" style="max-width:700px; margin:30px auto; background:#f8fafc;">
         <h3 style="margin-top:0;">💰 Mettre à jour ma trésorerie réelle</h3>
-        <p style="font-size:13px; color:#64748b;">Saisissez les soldes actuels de vos comptes (Kkiapay + Banque) pour que le calcul soit à jour.</p>
+        <p style="font-size:13px; color:#64748b;">Saisissez les soldes actuels de vos comptes (Kkiapay + Saspay + Banque) pour que le calcul soit à jour.</p>
         
         <form method="POST" action="/admin/tresorerie/update">
           <input type="hidden" name="csrfToken" value="${escapeHtml(csrf)}">
           
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:15px;">
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:15px;">
+            <div>
+              <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Solde Saspay (FCFA)</label>
+              <input type="number" name="saspay_balance" min="0" step="1" value="${Number(snapshot.saspay_balance || 0)}" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1; box-sizing:border-box;">
+            </div>
             <div>
               <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:5px;">Solde Kkiapay (FCFA)</label>
               <input type="number" name="kkiapay_balance" min="0" step="1" value="${Number(snapshot.kkiapay_balance)}" required style="width:100%; padding:12px; border-radius:8px; border:1px solid #cbd5e1;">
@@ -2326,6 +2376,7 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
           <thead><tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;">
             <th style="padding:10px; text-align:left;">Date</th>
             <th style="padding:10px; text-align:right;">Kkiapay</th>
+            <th style="padding:10px; text-align:right;">Saspay</th>
             <th style="padding:10px; text-align:right;">Banque</th>
             <th style="padding:10px; text-align:right;">Total</th>
             <th style="padding:10px; text-align:left;">Par</th>
@@ -2346,14 +2397,15 @@ router.post("/tresorerie/update", requireAdmin, requireSuperAdmin, verifyCsrf, a
   try {
     const kkiapay = parseInt(req.body.kkiapay_balance, 10) || 0;
     const bank = parseInt(req.body.bank_balance, 10) || 0;
+    const saspay = parseInt(req.body.saspay_balance, 10) || 0;
     const note = String(req.body.note || '').trim().slice(0, 200);
     
     await pool.query(
-      `INSERT INTO treasury_snapshots (kkiapay_balance, bank_balance, note, created_by) VALUES ($1, $2, $3, $4)`,
-      [kkiapay, bank, note, req.adminSession.adminId || null]
+      `INSERT INTO treasury_snapshots (kkiapay_balance, saspay_balance, bank_balance, note, created_by) VALUES ($1, $2, $3, $4, $5)`,
+      [kkiapay, saspay, bank, note, req.adminSession.adminId || null]
     );
     
-    await logAdminAction('treasury_updated', 'treasury', null, `[Par: ${req.adminSession.email}] Kkiapay: ${kkiapay} F · Banque: ${bank} F · Note: ${note}`);
+    await logAdminAction('treasury_updated', 'treasury', null, `[Par: ${req.adminSession.email}] Kkiapay: ${kkiapay} F · Saspay: ${saspay} F · Banque: ${bank} F · Note: ${note}`);
     
     res.redirect(303, '/admin/tresorerie');
   } catch (e) {

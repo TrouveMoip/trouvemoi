@@ -12,6 +12,202 @@ const { runDataPurge, startPurgeCron, setPool } = require("./purge");
 
 // --- CONFIGURATION --- 
 const app = express(); 
+async function journalPaiement({ provider, reference, status, kind, amount, proId, message, clientIp }) {
+  try {
+    await pool.query(
+      `INSERT INTO payment_journal (provider, reference, status, kind, amount, pro_id, message, client_ip)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (provider, reference, status) DO NOTHING`,
+      [provider, String(reference || ("sans-ref-" + Date.now() + "-" + Math.random().toString(36).slice(2, 7))), status, kind || null, Number.isFinite(Number(amount)) ? Math.floor(Number(amount)) : null, proId || null, String(message || "").slice(0, 500), clientIp || null]
+    );
+  } catch (e) { console.error("Journal paiement :", e.message); }
+}
+
+// Rattrapage : si le webhook n'arrive pas, on interroge Saspay pour chaque paiement en attente
+async function reconcileSaspay() {
+  try {
+    const r = await pool.query(`SELECT payment_id, description FROM saspay_intents WHERE processed = FALSE AND created_at > NOW() - INTERVAL '3 hours' AND created_at < NOW() - INTERVAL '10 seconds' ORDER BY created_at LIMIT 20`);
+    for (const row of r.rows) {
+      const out = await processSaspayPayment(row.payment_id, row.description);
+      if (out && out.verified === false && ["FAILED", "CANCELLED", "EXPIRED"].includes(out.status)) {
+        await pool.query(`UPDATE saspay_intents SET processed = TRUE, status = $2 WHERE payment_id = $1`, [row.payment_id, out.status]);
+        journalPaiement({ provider: "saspay", reference: row.payment_id, status: "echec", kind: String(row.description).split("|")[0], message: "Paiement " + out.status + " chez Saspay" });
+      }
+    }
+  } catch (e) { console.error("Rattrapage Saspay :", e.message); }
+}
+
+async function processSaspayPayment(paymentId, descHint) {
+  let description = String(descHint || "");
+  try {
+    const verification = await verifySasPayTransaction(paymentId);
+    if (!verification.success) {
+      console.warn("[SASPAY_WEBHOOK] paiement non vérifié:", paymentId, verification.status || "");
+      return { received: true, verified: false, status: verification.status };
+    }
+
+    if (!description && verification.description) description = String(verification.description);
+    // Si Saspay ne renvoie pas la description, on la retrouve via l'intention enregistrée à l'initiation
+    if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
+      try {
+        const it = await pool.query(`SELECT description FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
+        if (it.rows.length) description = it.rows[0].description;
+      } catch (e) { console.error("[SASPAY_WEBHOOK] intent:", e.message); }
+    }
+    if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
+      console.warn("[SASPAY_WEBHOOK] description non reconnue pour le paiement", paymentId, JSON.stringify(description).slice(0, 80));
+      journalPaiement({ provider: "saspay", reference: paymentId, status: "echec", kind: "INCONNU", amount: verification.amount, message: "Paiement réussi chez Saspay mais description non reconnue : " + String(description).slice(0, 80) });
+      return { received: true, unknown: true };
+    }
+
+    // --- LOGIQUE SELON LE TYPE ---
+    if (description.startsWith("INSCRIPTION|")) {
+      const trackingCode = description.split("|")[1];
+      const dossierResult = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
+      if (dossierResult.rows.length) {
+        await settlePayment({ dossierId: dossierResult.rows[0].id, transactionId: paymentId, amount: verification.amount, method: "saspay", source: "webhook_saspay" });
+        console.log("✅ Inscription validée via SasPay");
+      }
+    } 
+    else if (description.startsWith("DON|")) {
+      const donorName = String(description.split("|")[1] || "Anonyme").slice(0, 100);
+      const amount = Math.floor(Number(verification.amount || 0));
+      if (amount < 100) return { received: true, error: "amount" };
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) VALUES ($1, 'donation') ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId]);
+      if (claimed.rowCount) {
+        await pool.query(`INSERT INTO global_donations (amount, donor_name, transaction_id) VALUES ($1, $2, $3) ON CONFLICT (transaction_id) DO NOTHING`, [amount, donorName, paymentId]);
+        console.log("✅ Don validé via SasPay");
+      }
+    }
+    else if (description.startsWith("RENOUVELLEMENT|")) {
+      const proId = parseInt(description.split("|")[1], 10);
+      if (!Number.isInteger(proId)) return { received: true, error: "invalid_pro" };
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'subscription', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, proId]);
+      if (claimed.rowCount) {
+        const ag = await pool.query(`SELECT COUNT(*)::int AS n FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND closed_at IS NULL AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [proId]);
+        const attendu = (ag.rows[0].n + 1) * 600;
+        if (Number(verification.amount) < attendu) {
+          await pool.query(`UPDATE professional_applications SET recharge_balance = COALESCE(recharge_balance, 0) + $1 WHERE id = $2`, [Math.floor(Number(verification.amount)), proId]);
+          await pool.query(`INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference) SELECT id, 'recharge', $1, recharge_balance, COALESCE(referral_balance, 0), 'Paiement abonnement insuffisant : crédité sur le solde (SasPay)', $3 FROM professional_applications WHERE id = $2`, [Math.floor(Number(verification.amount)), proId, paymentId]);
+        } else {
+          await pool.query(`UPDATE professional_applications SET subscription_expires_at = GREATEST(NOW(), COALESCE(subscription_expires_at, NOW())) + INTERVAL '30 days', last_payment_at = NOW(), subscription_status = 'active' WHERE id = $1`, [proId]);
+          await pool.query(`INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [proId, paymentId, Math.floor(Number(verification.amount))]);
+          console.log("✅ Renouvellement validé via SasPay");
+          facturer({ proId, serviceLabel: "Abonnement mensuel TrouveMoi.bj (30 jours)", amount: verification.amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+        }
+      }
+    }
+    else if (description.startsWith("AGENCE|")) {
+      const agencyId = parseInt(description.split("|")[1], 10);
+      if (!Number.isInteger(agencyId)) return { received: true, error: "invalid_agency" };
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'agency', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, agencyId]);
+      if (claimed.rowCount) {
+        if (Number(verification.amount) < 1500) {
+          console.error("AGENCE: montant insuffisant", paymentId);
+        } else {
+          const up = await pool.query(`UPDATE agencies SET status = 'pending_validation' WHERE id = $1 AND status = 'pending_payment' RETURNING parent_pro_id`, [agencyId]);
+          if (up.rows.length) {
+            const proId = up.rows[0].parent_pro_id;
+            await pool.query(`INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [proId, paymentId, 1500]);
+            console.log("✅ Agence payée via SasPay");
+            facturer({ proId, serviceLabel: "Ajout d'une agence sur TrouveMoi.bj", amount: 1500, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+          }
+        }
+      }
+    }
+    else if (description.startsWith("PROMO|")) {
+      const promoId = parseInt(description.split("|")[1], 10);
+      if (!Number.isInteger(promoId)) return { received: true, error: "invalid_promo" };
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'promo', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, promoId]);
+      if (claimed.rowCount) {
+        await pool.query(
+          `UPDATE promotions SET status = 'pending_admin'
+           WHERE id = $1 AND status = 'pending_payment'
+             AND $2 >= CASE duration_days WHEN 3 THEN 2000 WHEN 7 THEN 3000 WHEN 15 THEN 5000 WHEN 30 THEN 8000 ELSE 2000 END`,
+          [promoId, Math.floor(Number(verification.amount))]
+        );
+        console.log("✅ Promotion payée, en attente de validation Admin");
+        const pr = await pool.query(`SELECT pro_id, title FROM promotions WHERE id = $1`, [promoId]);
+        if (pr.rows.length) facturer({ proId: pr.rows[0].pro_id, serviceLabel: `Promotion « ${pr.rows[0].title} » sur TrouveMoi.bj`, amount: verification.amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+      }
+    }
+    else if (description.startsWith("RECHARGE|")) {
+  const proId = parseInt(description.split("|")[1], 10);
+  if (!Number.isInteger(proId)) {
+    console.error("RECHARGE: proId invalide");
+    return { received: true, error: "invalid_pro" };
+  }
+  
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['recharge-' + paymentId]);
+    
+    const claimed = await client.query(
+      `INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'recharge', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`,
+      [paymentId, proId]
+    );
+    if (!claimed.rows.length) {
+      await client.query("ROLLBACK");
+      console.log("RECHARGE: transaction déjà utilisée", paymentId);
+      return { received: true, already: true };
+    }
+    
+    const amount = Math.floor(Number(verification.amount || 0));
+    if (amount < 100) {
+      await client.query("ROLLBACK");
+      console.log("RECHARGE: montant invalide", amount);
+      return { received: true, error: "amount" };
+    }
+    
+    const updated = await client.query(
+      `UPDATE professional_applications 
+       SET recharge_balance = COALESCE(recharge_balance, 0) + $1 
+       WHERE id = $2 
+       RETURNING recharge_balance, referral_balance, full_name, contact_email, phone, whatsapp_number`,
+      [amount, proId]
+    );
+    
+    if (!updated.rows.length) {
+      await client.query("ROLLBACK");
+      return { received: true, error: "pro_not_found" };
+    }
+    
+    await client.query(
+      `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
+       VALUES ($1, 'recharge', $2, $3, $4, 'Recharge Mobile Money (SasPay)', $5)`,
+      [proId, amount, updated.rows[0].recharge_balance, updated.rows[0].referral_balance, paymentId]
+    );
+    
+    await client.query("COMMIT");
+    
+    facturer({ proId, serviceLabel: "Rechargement de solde TrouveMoi.bj", amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+    console.log(`✅ Recharge SasPay validée: pro #${proId} +${amount} FCFA (nouveau solde: ${updated.rows[0].recharge_balance} FCFA)`);
+    
+    // Notification au pro
+    const pro = updated.rows[0];
+    const msg = `Votre recharge de ${amount.toLocaleString('fr-FR')} FCFA a été créditée. Nouveau solde : ${updated.rows[0].recharge_balance.toLocaleString('fr-FR')} FCFA.`;
+    await notify({ phone: pro.phone, whatsapp: pro.whatsapp_number, email: pro.contact_email, subject: "Recharge confirmée", text: msg, html: `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`, smsText: msg }).catch(() => {});
+
+    return { received: true, processed: true };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur webhook RECHARGE:", e.message);
+    return { received: true, error: "exception" };
+  } finally {
+    client.release();
+  }
+}
+    const kind = description.split("|")[0];
+    const refId = parseInt(description.split("|")[1], 10);
+    journalPaiement({ provider: "saspay", reference: paymentId, status: "succes", kind, amount: verification.amount, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(kind) && Number.isInteger(refId) ? refId : null, message: description });
+    pool.query(`UPDATE saspay_intents SET processed = TRUE, status = 'SUCCESS' WHERE payment_id = $1`, [String(paymentId)]).catch(() => {});
+    return { received: true, processed: true, description };
+  } catch (error) {
+    console.error("Erreur traitement SasPay :", error.message);
+    journalPaiement({ provider: "saspay", reference: paymentId, status: "echec", kind: description.split("|")[0], message: "Exception : " + error.message });
+    return { received: true, error: true };
+  }
+}
 // --- WEBHOOK SASPAY (SÉCURISÉ) ---
 app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (req, res) => {
   const signature = req.get("X-Webhook-Signature");
@@ -38,163 +234,8 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
     
     if (!paymentId) return res.status(200).send("OK");
 
-    const verification = await verifySasPayTransaction(paymentId);
-    if (!verification.success) {
-      console.warn("[SASPAY_WEBHOOK] paiement non vérifié:", paymentId);
-      return res.status(200).json({ received: true, verified: false });
-    }
-
-    if (!description && verification.description) description = String(verification.description);
-    // Si Saspay ne renvoie pas la description, on la retrouve via l'intention enregistrée à l'initiation
-    if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
-      try {
-        const it = await pool.query(`SELECT description FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
-        if (it.rows.length) description = it.rows[0].description;
-      } catch (e) { console.error("[SASPAY_WEBHOOK] intent:", e.message); }
-    }
-    if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
-      console.warn("[SASPAY_WEBHOOK] description non reconnue pour le paiement", paymentId, JSON.stringify(description).slice(0, 80));
-    }
-
-    // --- LOGIQUE SELON LE TYPE ---
-    if (description.startsWith("INSCRIPTION|")) {
-      const trackingCode = description.split("|")[1];
-      const dossierResult = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
-      if (dossierResult.rows.length) {
-        await settlePayment({ dossierId: dossierResult.rows[0].id, transactionId: paymentId, amount: verification.amount, method: "saspay", source: "webhook_saspay" });
-        console.log("✅ Inscription validée via SasPay");
-      }
-    } 
-    else if (description.startsWith("DON|")) {
-      const donorName = String(description.split("|")[1] || "Anonyme").slice(0, 100);
-      const amount = Math.floor(Number(verification.amount || 0));
-      if (amount < 100) return res.status(200).json({ received: true, error: "amount" });
-      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) VALUES ($1, 'donation') ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId]);
-      if (claimed.rowCount) {
-        await pool.query(`INSERT INTO global_donations (amount, donor_name, transaction_id) VALUES ($1, $2, $3) ON CONFLICT (transaction_id) DO NOTHING`, [amount, donorName, paymentId]);
-        console.log("✅ Don validé via SasPay");
-      }
-    }
-    else if (description.startsWith("RENOUVELLEMENT|")) {
-      const proId = parseInt(description.split("|")[1], 10);
-      if (!Number.isInteger(proId)) return res.status(200).json({ received: true, error: "invalid_pro" });
-      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'subscription', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, proId]);
-      if (claimed.rowCount) {
-        const ag = await pool.query(`SELECT COUNT(*)::int AS n FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND closed_at IS NULL AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [proId]);
-        const attendu = (ag.rows[0].n + 1) * 600;
-        if (Number(verification.amount) < attendu) {
-          await pool.query(`UPDATE professional_applications SET recharge_balance = COALESCE(recharge_balance, 0) + $1 WHERE id = $2`, [Math.floor(Number(verification.amount)), proId]);
-          await pool.query(`INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference) SELECT id, 'recharge', $1, recharge_balance, COALESCE(referral_balance, 0), 'Paiement abonnement insuffisant : crédité sur le solde (SasPay)', $3 FROM professional_applications WHERE id = $2`, [Math.floor(Number(verification.amount)), proId, paymentId]);
-        } else {
-          await pool.query(`UPDATE professional_applications SET subscription_expires_at = GREATEST(NOW(), COALESCE(subscription_expires_at, NOW())) + INTERVAL '30 days', last_payment_at = NOW(), subscription_status = 'active' WHERE id = $1`, [proId]);
-          await pool.query(`INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [proId, paymentId, Math.floor(Number(verification.amount))]);
-          console.log("✅ Renouvellement validé via SasPay");
-          facturer({ proId, serviceLabel: "Abonnement mensuel TrouveMoi.bj (30 jours)", amount: verification.amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
-        }
-      }
-    }
-    else if (description.startsWith("AGENCE|")) {
-      const agencyId = parseInt(description.split("|")[1], 10);
-      if (!Number.isInteger(agencyId)) return res.status(200).json({ received: true, error: "invalid_agency" });
-      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'agency', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, agencyId]);
-      if (claimed.rowCount) {
-        if (Number(verification.amount) < 1500) {
-          console.error("AGENCE: montant insuffisant", paymentId);
-        } else {
-          const up = await pool.query(`UPDATE agencies SET status = 'pending_validation' WHERE id = $1 AND status = 'pending_payment' RETURNING parent_pro_id`, [agencyId]);
-          if (up.rows.length) {
-            const proId = up.rows[0].parent_pro_id;
-            await pool.query(`INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [proId, paymentId, 1500]);
-            console.log("✅ Agence payée via SasPay");
-            facturer({ proId, serviceLabel: "Ajout d'une agence sur TrouveMoi.bj", amount: 1500, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
-          }
-        }
-      }
-    }
-    else if (description.startsWith("PROMO|")) {
-      const promoId = parseInt(description.split("|")[1], 10);
-      if (!Number.isInteger(promoId)) return res.status(200).json({ received: true, error: "invalid_promo" });
-      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'promo', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, promoId]);
-      if (claimed.rowCount) {
-        await pool.query(
-          `UPDATE promotions SET status = 'pending_admin'
-           WHERE id = $1 AND status = 'pending_payment'
-             AND $2 >= CASE duration_days WHEN 3 THEN 2000 WHEN 7 THEN 3000 WHEN 15 THEN 5000 WHEN 30 THEN 8000 ELSE 2000 END`,
-          [promoId, Math.floor(Number(verification.amount))]
-        );
-        console.log("✅ Promotion payée, en attente de validation Admin");
-        const pr = await pool.query(`SELECT pro_id, title FROM promotions WHERE id = $1`, [promoId]);
-        if (pr.rows.length) facturer({ proId: pr.rows[0].pro_id, serviceLabel: `Promotion « ${pr.rows[0].title} » sur TrouveMoi.bj`, amount: verification.amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
-      }
-    }
-    else if (description.startsWith("RECHARGE|")) {
-  const proId = parseInt(description.split("|")[1], 10);
-  if (!Number.isInteger(proId)) {
-    console.error("RECHARGE: proId invalide");
-    return res.status(200).json({ received: true, error: "invalid_pro" });
-  }
-  
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['recharge-' + paymentId]);
-    
-    const claimed = await client.query(
-      `INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'recharge', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`,
-      [paymentId, proId]
-    );
-    if (!claimed.rows.length) {
-      await client.query("ROLLBACK");
-      console.log("RECHARGE: transaction déjà utilisée", paymentId);
-      return res.status(200).json({ received: true, already: true });
-    }
-    
-    const amount = Math.floor(Number(verification.amount || 0));
-    if (amount < 100) {
-      await client.query("ROLLBACK");
-      console.log("RECHARGE: montant invalide", amount);
-      return res.status(200).json({ received: true, error: "amount" });
-    }
-    
-    const updated = await client.query(
-      `UPDATE professional_applications 
-       SET recharge_balance = COALESCE(recharge_balance, 0) + $1 
-       WHERE id = $2 
-       RETURNING recharge_balance, referral_balance, full_name, contact_email, phone, whatsapp_number`,
-      [amount, proId]
-    );
-    
-    if (!updated.rows.length) {
-      await client.query("ROLLBACK");
-      return res.status(200).json({ received: true, error: "pro_not_found" });
-    }
-    
-    await client.query(
-      `INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
-       VALUES ($1, 'recharge', $2, $3, $4, 'Recharge Mobile Money (SasPay)', $5)`,
-      [proId, amount, updated.rows[0].recharge_balance, updated.rows[0].referral_balance, paymentId]
-    );
-    
-    await client.query("COMMIT");
-    
-    facturer({ proId, serviceLabel: "Rechargement de solde TrouveMoi.bj", amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
-    console.log(`✅ Recharge SasPay validée: pro #${proId} +${amount} FCFA (nouveau solde: ${updated.rows[0].recharge_balance} FCFA)`);
-    
-    // Notification au pro
-    const pro = updated.rows[0];
-    const msg = `Votre recharge de ${amount.toLocaleString('fr-FR')} FCFA a été créditée. Nouveau solde : ${updated.rows[0].recharge_balance.toLocaleString('fr-FR')} FCFA.`;
-    await notify({ phone: pro.phone, whatsapp: pro.whatsapp_number, email: pro.contact_email, subject: "Recharge confirmée", text: msg, html: `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`, smsText: msg }).catch(() => {});
-
-    return res.status(200).json({ received: true, processed: true });
-  } catch (e) {
-    await client.query("ROLLBACK").catch(() => {});
-    console.error("Erreur webhook RECHARGE:", e.message);
-    return res.status(200).json({ received: true, error: "exception" });
-  } finally {
-    client.release();
-  }
-}
-    return res.status(200).json({ received: true, processed: true });
+    const result = await processSaspayPayment(paymentId, description);
+    return res.status(200).json(result);
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
     return res.status(200).json({ received: true, error: true });
@@ -506,7 +547,8 @@ const notify = createNotifier({
 
 // --- FACTURES (accusé de réception + conservation) ---
 const { createInvoice } = require("./invoice");
-const { debitWallet } = require("./wallet");
+const { debitWallet, setJournalPool } = require("./wallet");
+setJournalPool(pool);
 const DEFAULT_PAYER_EMAIL = "client@trouvemoi.bj";
 const validEmail = (e) => (e && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e !== DEFAULT_PAYER_EMAIL ? e : null);
 // L'adresse e-mail utilisée lors du paiement est prioritaire, sinon l'e-mail du profil
@@ -842,10 +884,12 @@ try {
       headers: { "Content-Type": "application/json", "x-api-key": process.env.KKIAPAY_PUBLIC_KEY, "x-private-key": process.env.KKIAPAY_PRIVATE_KEY }, 
       body: JSON.stringify({ transactionId }) 
     }); 
-    if (!res.ok) return { success: false }; 
+    if (!res.ok) { journalPaiement({ provider: "kkiapay", reference: transactionId, status: "echec", message: "Vérification HTTP " + res.status }); return { success: false }; } 
     const data = await res.json(); 
-    return { success: data.status === "SUCCESS" && Number(data.amount) >= minAmount, amount: Number(data.amount || 0), reference: data.reference, email: (data.client && data.client.email) || data.email || null }; 
-  } catch (e) { return { success: false }; } 
+    const okK = data.status === "SUCCESS" && Number(data.amount) >= minAmount;
+    journalPaiement({ provider: "kkiapay", reference: transactionId, status: okK ? "succes" : "echec", amount: data.amount, message: okK ? "Paiement vérifié" : "Statut Kkiapay : " + data.status + " (montant " + data.amount + ", minimum " + minAmount + ")" });
+    return { success: okK, amount: Number(data.amount || 0), reference: data.reference, email: (data.client && data.client.email) || data.email || null }; 
+  } catch (e) { journalPaiement({ provider: "kkiapay", reference: transactionId, status: "echec", message: "Erreur vérification : " + e.message }); return { success: false }; } 
 }
 
 // --- FONCTION DE VÉRIFICATION SASPAY ---
@@ -858,13 +902,14 @@ async function verifySasPayTransaction(paymentId) {
         "Accept": "application/json"
       }
     });
-    if (!res.ok) return { success: false };
+    if (!res.ok) return { success: false, status: "HTTP_" + res.status };
     
     const data = await res.json();
     const transaction = data.data || data; 
     
     return {
       success: transaction.status === "SUCCESS",
+      status: transaction.status,
       amount: Number(transaction.amount || 0),
       reference: transaction.reference || paymentId,
       description: transaction.description || "",
@@ -900,7 +945,7 @@ async function settlePayment({ dossierId, transactionId, amount, method, source 
     const claimed = await client.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'registration', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [String(transactionId), dossierId]);
 if (!claimed.rowCount) { await client.query("ROLLBACK"); return { ok: false, reason: "transaction_already_used" }; }
     if (dossier.referred_by) {
-      const parrain = await client.query(`SELECT id FROM professional_applications WHERE referral_code = $1`, [dossier.referred_by]);
+      const parrain = await client.query(`SELECT id FROM professional_applications WHERE LOWER(referral_code) = LOWER($1)`, [dossier.referred_by]);
       if (parrain.rows.length) { await client.query(`UPDATE professional_applications SET referral_balance = referral_balance + $1, updated_at = NOW() WHERE id = $2`, [REFERRAL_BONUS, parrain.rows[0].id]); }
     }
     await client.query("COMMIT");
@@ -1155,7 +1200,7 @@ img { max-width: 100%; }
         .pro-meta { font-size: 13px; color: #64748b; font-weight: 500; }
         .pro-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
         .pro-actions a { padding: 10px; font-size: 13px; border-radius: 10px; margin: 0; text-align: center; font-weight: 600; }
-        .pro-profile-link { grid-column: span 2; background: #1e3a8a; color: #ffffff; font-weight: 700; }
+        .pro-profile-link { grid-column: span 2; background: #6d28d9; color: #ffffff; font-weight: 700; }
         .badge { display: inline-block; padding: 6px 12px; border-radius: 30px; font-size: 12px; font-weight: 700; text-transform: uppercase; }
         .kyc-tick { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; background: #3b82f6; color: white; border-radius: 50%; font-size: 11px; font-weight: bold; margin-left: 6px; vertical-align: middle; box-shadow: 0 2px 5px rgba(59,130,246,0.4); }
         .kyc-tick-lg { width: 24px; height: 24px; font-size: 14px; margin-left: 8px; }
@@ -1830,7 +1875,7 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
         if (!pr.rows.length) return res.status(400).json({ ok: false, error: "Promotion introuvable." });
         montantSecurise = { 3: 2000, 7: 3000, 15: 5000, 30: 8000 }[pr.rows[0].duration_days] || 2000;
       } else {
-        if (refId !== Number(connected.pro.id)) { console.warn("[SASPAY_INIT] refus: refId", refId, "pro", connected.pro.id); return res.status(403).json({ ok: false, error: "Accès refusé." }); }
+        if (refId !== Number(connected.pro.id)) { journalPaiement({ provider: "saspay", status: "echec", kind: desc.split("|")[0], message: "Accès refusé : identifiant pro différent", clientIp: req.ip }); console.warn("[SASPAY_INIT] refus: refId", refId, "pro", connected.pro.id); return res.status(403).json({ ok: false, error: "Accès refusé." }); }
         if (desc.startsWith("RENOUVELLEMENT|")) {
           const ag = await pool.query(`SELECT COUNT(*)::int AS n FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND closed_at IS NULL AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [connected.pro.id]);
           montantSecurise = (ag.rows[0].n + 1) * 600;
@@ -1875,7 +1920,8 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
     // Si SasPay a accepté la requête
     if (response.ok) {
       const d0 = data.data || data;
-      const pid = d0.payment_id || d0.id || data.payment_id || data.id;
+      const pid = d0.payment_id || d0.id || d0.transaction_id || d0.reference || data.payment_id || data.id;
+      journalPaiement({ provider: "saspay", reference: pid ? "init-" + pid : null, status: "initie", kind: desc.split("|")[0], amount: montantSecurise, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(desc.split("|")[0]) ? parseInt(desc.split("|")[1], 10) || null : null, message: "Paiement initié (" + (network || "mtn_bj") + ")", clientIp: req.ip });
       if (pid) {
         pool.query(`INSERT INTO saspay_intents (payment_id, description, amount) VALUES ($1, $2, $3) ON CONFLICT (payment_id) DO NOTHING`, [String(pid), desc, montantSecurise]).catch((e) => console.error("[SASPAY_INIT] intent:", e.message));
       } else {
@@ -1884,11 +1930,13 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
       return res.json({ ok: true, status: data.data ? data.data.status : 'PENDING' });
     } else {
       console.error("Erreur initiation SasPay :", data);
+      journalPaiement({ provider: "saspay", status: "echec", kind: desc.split("|")[0], amount: montantSecurise, message: "Initiation refusée : " + ((data.error && data.error.message) || response.status), clientIp: req.ip });
       return res.status(400).json({ ok: false, error: data.error?.message || "Échec de l'initiation." });
     }
 
   } catch (error) {
     console.error("Erreur réseau SasPay :", error.message);
+    journalPaiement({ provider: "saspay", status: "echec", kind: desc.split("|")[0], message: "Erreur réseau : " + error.message, clientIp: req.ip });
     return res.status(500).json({ ok: false, error: "Erreur serveur." });
   }
 });
@@ -2687,6 +2735,13 @@ async function startServer() {
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS email VARCHAR(254)`);
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS id SERIAL`);
     await pool.query(`CREATE TABLE IF NOT EXISTS saspay_intents (payment_id VARCHAR(120) PRIMARY KEY, description TEXT, amount INTEGER, created_at TIMESTAMP DEFAULT NOW())`);
+    await pool.query(`ALTER TABLE saspay_intents ADD COLUMN IF NOT EXISTS processed BOOLEAN DEFAULT FALSE`);
+    await pool.query(`ALTER TABLE saspay_intents ADD COLUMN IF NOT EXISTS status VARCHAR(30)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS payment_journal (
+      id SERIAL PRIMARY KEY, provider VARCHAR(20) NOT NULL, reference VARCHAR(200) NOT NULL, status VARCHAR(20) NOT NULL,
+      kind VARCHAR(30), amount INTEGER, pro_id INTEGER, message TEXT, client_ip VARCHAR(60), created_at TIMESTAMP DEFAULT NOW(),
+      UNIQUE (provider, reference, status))`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_payment_journal_created ON payment_journal (created_at DESC)`);
     await pool.query(`CREATE TABLE IF NOT EXISTS service_requests (
       id SERIAL PRIMARY KEY, client_id INTEGER, client_first_name VARCHAR(100), client_phone VARCHAR(50),
       city VARCHAR(100), quartier VARCHAR(80), category VARCHAR(80), description VARCHAR(200),
@@ -2765,6 +2820,7 @@ async function startServer() {
       created_by INTEGER REFERENCES admin_users(id),
       created_at TIMESTAMP DEFAULT NOW()
     )`);
+    await pool.query(`ALTER TABLE treasury_snapshots ADD COLUMN IF NOT EXISTS saspay_balance INTEGER NOT NULL DEFAULT 0`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_treasury_snapshots_created ON treasury_snapshots(created_at DESC)`);
     console.log("✅ Table treasury_snapshots prête");
 
@@ -3261,6 +3317,7 @@ console.log("✅ Cron cleanup pending activé (5 min)");
     await pool.query(`UPDATE admin_users SET email = 'contact@trouvemoi.bj' WHERE email = 'admin@trouvemoi.bj' AND role = 'super_admin'`);
     startPurgeCron(pool);
     directRouter.startJobs();
+    setInterval(reconcileSaspay, 30 * 1000).unref();
     app.listen(PORT, "0.0.0.0", () => { console.log(`🚀 TrouveMoi démarré sur le port ${PORT}.`); });
   } catch (error) { console.error("❌ Erreur au démarrage :", error); process.exit(1); }
 }
