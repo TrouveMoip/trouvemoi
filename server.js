@@ -214,6 +214,7 @@ async function processSaspayPayment(paymentId, descHint, signedHint) {
     const refId = parseInt(description.split("|")[1], 10);
     // La ligne "initié" de ce paiement devient "réussi" (une seule ligne par paiement)
     const promoted = await pool.query(`UPDATE payment_journal SET status = 'succes', reference = $1, amount = $2, message = $3 WHERE provider = 'saspay' AND reference = $4 AND status = 'initie' AND NOT EXISTS (SELECT 1 FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'succes')`, [String(paymentId), Math.floor(Number(verification.amount || 0)), "Paiement confirmé et enregistré (" + kind + ")", "init-" + paymentId]).catch((e) => { console.error("Journal promotion :", e.message); return { rowCount: 0 }; });
+    if (!promoted.rowCount) pool.query(`DELETE FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId]).catch(() => {});
     if (!promoted.rowCount) journalPaiement({ provider: "saspay", reference: paymentId, status: "succes", kind, amount: verification.amount, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(kind) && Number.isInteger(refId) ? refId : null, message: description });
     pool.query(`UPDATE saspay_intents SET processed = TRUE, status = 'SUCCESS' WHERE payment_id = $1`, [String(paymentId)]).catch(() => {});
     return { received: true, processed: true, description };
@@ -255,6 +256,9 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
     console.log("[SASPAY_WEBHOOK] reçu", paymentId, evName, evStatus);
     pool.query(`UPDATE payment_journal SET message = $2 WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId, "Paiement initié. Webhook Saspay reçu (" + (evName || "événement") + " / " + (evStatus || "statut non précisé") + ")"]).catch(() => {});
     const result = await processSaspayPayment(paymentId, description, { success: okEvent, status: evStatus || evName, amount: Number(body.amount || (body.data && body.data.amount) || 0), description });
+    if (!result.processed) {
+      pool.query(`UPDATE payment_journal SET message = $2 WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId, "Webhook reçu (" + evStatus + ") mais non traité : " + JSON.stringify({ verified: result.verified, status: result.status, unknown: result.unknown, error: result.error })]).catch(() => {});
+    }
     return res.status(200).json(result);
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
@@ -1215,6 +1219,12 @@ img { max-width: 100%; }
         .whatsapp { background: #128c4a; } .whatsapp:hover { background: #0b6b37; box-shadow: 0 10px 15px -3px rgba(37, 211, 102, 0.3); }
         .pros-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 24px; }
         .pro-card { background: white; border-radius: 20px; padding: 24px; border: 1px solid #f1f5f9; box-shadow: 0 4px 15px rgba(0,0,0,0.03); display: flex; flex-direction: column; transition: all 0.3s ease; position: relative; overflow: hidden; }
+        @keyframes tmFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+        .pro-card { animation: tmFloat 5s ease-in-out infinite; }
+        .pro-card:nth-child(2n) { animation-delay: -1.7s; animation-duration: 5.6s; }
+        .pro-card:nth-child(3n) { animation-delay: -3.2s; animation-duration: 6.2s; }
+        .pro-card:hover { animation-play-state: paused; }
+        @media (prefers-reduced-motion: reduce) { .pro-card { animation: none; } }
         .pro-card:hover { transform: translateY(-4px); box-shadow: 0 18px 36px -10px rgba(30,64,175,0.22); border-color: #bfdbfe; }
         .pro-name { font-size: 18px; font-weight: 800; color: #0f172a; margin-bottom: 4px; }
         .pro-meta { font-size: 13px; color: #64748b; font-weight: 500; }
@@ -2764,6 +2774,8 @@ async function startServer() {
       kind VARCHAR(30), amount INTEGER, pro_id INTEGER, message TEXT, client_ip VARCHAR(60), created_at TIMESTAMP DEFAULT NOW(),
       UNIQUE (provider, reference, status))`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_payment_journal_created ON payment_journal (created_at DESC)`);
+    // Nettoyage : une ligne "initié" est supprimée si le même paiement a déjà une ligne "réussi"
+    await pool.query(`DELETE FROM payment_journal i USING payment_journal s WHERE i.status = 'initie' AND s.status = 'succes' AND i.provider = s.provider AND i.reference = 'init-' || s.reference`);
     await pool.query(`CREATE TABLE IF NOT EXISTS service_requests (
       id SERIAL PRIMARY KEY, client_id INTEGER, client_first_name VARCHAR(100), client_phone VARCHAR(50),
       city VARCHAR(100), quartier VARCHAR(80), category VARCHAR(80), description VARCHAR(200),
