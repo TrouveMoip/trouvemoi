@@ -58,6 +58,15 @@ async function processSaspayPayment(paymentId, descHint, signedHint) {
       return { received: true, verified: false, status: verification.status };
     }
 
+    // Le montant de référence est celui que le serveur a demandé à l'initiation (l'API peut renvoyer un montant net de frais ou mal formaté)
+    try {
+      const itAmt = await pool.query(`SELECT amount FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
+      const wanted = itAmt.rows.length ? Number(itAmt.rows[0].amount) : 0;
+      if (wanted >= 100 && !(Number(verification.amount) >= wanted)) {
+        console.warn("[SASPAY] montant renvoyé", verification.amount, "remplacé par le montant initié", wanted, "pour", paymentId);
+        verification.amount = wanted;
+      }
+    } catch (e) { console.error("[SASPAY] montant initié:", e.message); }
     if (!description && verification.description) description = String(verification.description);
     // Si Saspay ne renvoie pas la description, on la retrouve via l'intention enregistrée à l'initiation
     if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
