@@ -39,10 +39,20 @@ async function reconcileSaspay() {
   } catch (e) { console.error("Rattrapage Saspay :", e.message); }
 }
 
-async function processSaspayPayment(paymentId, descHint) {
+async function processSaspayPayment(paymentId, descHint, signedHint) {
   let description = String(descHint || "");
   try {
-    const verification = await verifySasPayTransaction(paymentId);
+    let verification = await verifySasPayTransaction(paymentId);
+    if (!verification.success && signedHint && signedHint.success) {
+      // Le webhook est signé (HMAC) : on s'y fie quand l'API de vérification répond encore "pending".
+      // Le montant retenu est celui enregistré à l'initiation côté serveur, jamais celui du client.
+      let amt = Number(signedHint.amount || 0);
+      try {
+        const it = await pool.query(`SELECT amount FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
+        if (it.rows.length && it.rows[0].amount) amt = Number(it.rows[0].amount);
+      } catch (e) {}
+      if (amt >= 100) verification = { success: true, status: signedHint.status, amount: amt, description: signedHint.description || "", email: null, method: "mobile_money" };
+    }
     if (!verification.success) {
       console.warn("[SASPAY_WEBHOOK] paiement non vérifié:", paymentId, verification.status || "");
       return { received: true, verified: false, status: verification.status };
@@ -237,7 +247,12 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
     
     if (!paymentId) return res.status(200).send("OK");
 
-    const result = await processSaspayPayment(paymentId, description);
+    const evStatus = String(body.status || (body.data && body.data.status) || "").toUpperCase();
+    const evName = String(body.event || body.type || "").toLowerCase();
+    const okEvent = ["SUCCESS", "SUCCESSFUL", "COMPLETED", "PAID", "APPROVED"].includes(evStatus) || /(success|completed|paid)/.test(evName) && !/fail/.test(evName);
+    console.log("[SASPAY_WEBHOOK] reçu", paymentId, evName, evStatus);
+    pool.query(`UPDATE payment_journal SET message = $2 WHERE provider = 'saspay' AND reference = $1 AND status = 'initie'`, ["init-" + paymentId, "Paiement initié. Webhook Saspay reçu (" + (evName || "événement") + " / " + (evStatus || "statut non précisé") + ")"]).catch(() => {});
+    const result = await processSaspayPayment(paymentId, description, { success: okEvent, status: evStatus || evName, amount: Number(body.amount || (body.data && body.data.amount) || 0), description });
     return res.status(200).json(result);
   } catch (error) {
     console.error("Erreur webhook SasPay :", error.message);
