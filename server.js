@@ -8,6 +8,7 @@ const fetch = require("node-fetch");
 const rateLimit = require("express-rate-limit");
 const bcrypt = require("bcrypt");
 const helmet = require("helmet"); 
+const { runDataPurge, startPurgeCron, setPool } = require("./purge");
 
 // --- CONFIGURATION --- 
 const app = express(); 
@@ -32,8 +33,8 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
 
   try {
     const body = JSON.parse(rawBody);
-    const paymentId = body.payment_id || body.transaction_reference;
-    const description = body.description || ""; // Récupère "DON|...", "INSCRIPTION|...", etc.
+    const paymentId = body.payment_id || body.transaction_reference || (body.data && (body.data.payment_id || body.data.id));
+    let description = body.description || (body.data && body.data.description) || ""; // Récupère "DON|...", "INSCRIPTION|...", etc.
     
     if (!paymentId) return res.status(200).send("OK");
 
@@ -41,6 +42,8 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
     if (!verification.success) {
       return res.status(200).json({ received: true, verified: false });
     }
+
+    if (!description && verification.description) description = String(verification.description);
 
     // --- LOGIQUE SELON LE TYPE ---
     if (description.startsWith("INSCRIPTION|")) {
@@ -52,26 +55,67 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
       }
     } 
     else if (description.startsWith("DON|")) {
-      const donorName = description.split("|")[1] || "Anonyme";
-      await pool.query(`INSERT INTO global_donations (amount, donor_name, transaction_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [verification.amount, donorName, paymentId]);
-      console.log("✅ Don validé via SasPay");
+      const donorName = String(description.split("|")[1] || "Anonyme").slice(0, 100);
+      const amount = Math.floor(Number(verification.amount || 0));
+      if (amount < 100) return res.status(200).json({ received: true, error: "amount" });
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose) VALUES ($1, 'donation') ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId]);
+      if (claimed.rowCount) {
+        await pool.query(`INSERT INTO global_donations (amount, donor_name, transaction_id) VALUES ($1, $2, $3) ON CONFLICT (transaction_id) DO NOTHING`, [amount, donorName, paymentId]);
+        console.log("✅ Don validé via SasPay");
+      }
     }
     else if (description.startsWith("RENOUVELLEMENT|")) {
-      const proId = description.split("|")[1];
-      await pool.query(`UPDATE professional_applications SET subscription_expires_at = NOW() + INTERVAL '30 days', last_payment_at = NOW(), subscription_status = 'active' WHERE id = $1`, [proId]);
-      console.log("✅ Renouvellement validé via SasPay");
+      const proId = parseInt(description.split("|")[1], 10);
+      if (!Number.isInteger(proId)) return res.status(200).json({ received: true, error: "invalid_pro" });
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'subscription', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, proId]);
+      if (claimed.rowCount) {
+        const ag = await pool.query(`SELECT COUNT(*)::int AS n FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND closed_at IS NULL AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [proId]);
+        const attendu = (ag.rows[0].n + 1) * 600;
+        if (Number(verification.amount) < attendu) {
+          await pool.query(`UPDATE professional_applications SET recharge_balance = COALESCE(recharge_balance, 0) + $1 WHERE id = $2`, [Math.floor(Number(verification.amount)), proId]);
+          await pool.query(`INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference) SELECT id, 'recharge', $1, recharge_balance, COALESCE(referral_balance, 0), 'Paiement abonnement insuffisant : crédité sur le solde (SasPay)', $3 FROM professional_applications WHERE id = $2`, [Math.floor(Number(verification.amount)), proId, paymentId]);
+        } else {
+          await pool.query(`UPDATE professional_applications SET subscription_expires_at = GREATEST(NOW(), COALESCE(subscription_expires_at, NOW())) + INTERVAL '30 days', last_payment_at = NOW(), subscription_status = 'active' WHERE id = $1`, [proId]);
+          await pool.query(`INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [proId, paymentId, Math.floor(Number(verification.amount))]);
+          console.log("✅ Renouvellement validé via SasPay");
+          facturer({ proId, serviceLabel: "Abonnement mensuel TrouveMoi.bj (30 jours)", amount: verification.amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+        }
+      }
+    }
+    else if (description.startsWith("AGENCE|")) {
+      const agencyId = parseInt(description.split("|")[1], 10);
+      if (!Number.isInteger(agencyId)) return res.status(200).json({ received: true, error: "invalid_agency" });
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'agency', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, agencyId]);
+      if (claimed.rowCount) {
+        if (Number(verification.amount) < 1500) {
+          console.error("AGENCE: montant insuffisant", paymentId);
+        } else {
+          const up = await pool.query(`UPDATE agencies SET status = 'pending_validation' WHERE id = $1 AND status = 'pending_payment' RETURNING parent_pro_id`, [agencyId]);
+          if (up.rows.length) {
+            const proId = up.rows[0].parent_pro_id;
+            await pool.query(`INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [proId, paymentId, 1500]);
+            console.log("✅ Agence payée via SasPay");
+            facturer({ proId, serviceLabel: "Ajout d'une agence sur TrouveMoi.bj", amount: 1500, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+          }
+        }
+      }
     }
     else if (description.startsWith("PROMO|")) {
-  const promoId = description.split("|")[1];
-  // On active la promo (elle sera en attente de validation admin)
-  await pool.query(
-    `UPDATE promotions 
-     SET status = 'pending_admin' 
-     WHERE id = $1`,
-    [promoId]
-  );
-  console.log("✅ Promotion payée, en attente de validation Admin");
-}
+      const promoId = parseInt(description.split("|")[1], 10);
+      if (!Number.isInteger(promoId)) return res.status(200).json({ received: true, error: "invalid_promo" });
+      const claimed = await pool.query(`INSERT INTO used_transactions (transaction_id, purpose, ref_id) VALUES ($1, 'promo', $2) ON CONFLICT (transaction_id) DO NOTHING RETURNING transaction_id`, [paymentId, promoId]);
+      if (claimed.rowCount) {
+        await pool.query(
+          `UPDATE promotions SET status = 'pending_admin'
+           WHERE id = $1 AND status = 'pending_payment'
+             AND $2 >= CASE duration_days WHEN 3 THEN 2000 WHEN 7 THEN 3000 WHEN 15 THEN 5000 WHEN 30 THEN 8000 ELSE 2000 END`,
+          [promoId, Math.floor(Number(verification.amount))]
+        );
+        console.log("✅ Promotion payée, en attente de validation Admin");
+        const pr = await pool.query(`SELECT pro_id, title FROM promotions WHERE id = $1`, [promoId]);
+        if (pr.rows.length) facturer({ proId: pr.rows[0].pro_id, serviceLabel: `Promotion « ${pr.rows[0].title} » sur TrouveMoi.bj`, amount: verification.amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
+      }
+    }
     else if (description.startsWith("RECHARGE|")) {
   const proId = parseInt(description.split("|")[1], 10);
   if (!Number.isInteger(proId)) {
@@ -105,7 +149,7 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
       `UPDATE professional_applications 
        SET recharge_balance = COALESCE(recharge_balance, 0) + $1 
        WHERE id = $2 
-       RETURNING recharge_balance, referral_balance, full_name, contact_email, phone`,
+       RETURNING recharge_balance, referral_balance, full_name, contact_email, phone, whatsapp_number`,
       [amount, proId]
     );
     
@@ -122,17 +166,14 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
     
     await client.query("COMMIT");
     
+    facturer({ proId, serviceLabel: "Rechargement de solde TrouveMoi.bj", amount, provider: "saspay", transactionRef: paymentId, payerEmail: verification.email });
     console.log(`✅ Recharge SasPay validée: pro #${proId} +${amount} FCFA (nouveau solde: ${updated.rows[0].recharge_balance} FCFA)`);
     
     // Notification au pro
     const pro = updated.rows[0];
     const msg = `Votre recharge de ${amount.toLocaleString('fr-FR')} FCFA a été créditée. Nouveau solde : ${updated.rows[0].recharge_balance.toLocaleString('fr-FR')} FCFA.`;
-    if (pro.contact_email) {
-      try {
-        await sendEmailInfobip(pro.contact_email, "✅ Recharge confirmée", `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`);
-      } catch (e) {}
-    }
-    
+    await notify({ phone: pro.phone, whatsapp: pro.whatsapp_number, email: pro.contact_email, subject: "Recharge confirmée", text: msg, html: `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`, smsText: msg }).catch(() => {});
+
     return res.status(200).json({ received: true, processed: true });
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
@@ -267,6 +308,7 @@ const METIERS_SENSIBLES = [
 ];
 
 const PAYMENT_AMOUNT = 1500;
+const PRO_IDLE_MINUTES = 10; // espace pro : déconnexion après 10 minutes d'inactivité
 const SESSION_COOKIE = "tm_admin_session";
 const SESSION_DURATION = 60 * 60 * 1000;
 cloudinary.config({ cloud_name: process.env.CLOUDINARY_CLOUD_NAME, api_key: process.env.CLOUDINARY_API_KEY, api_secret: process.env.CLOUDINARY_API_SECRET, secure: true });
@@ -382,6 +424,7 @@ async function checkSmsDelivery(messageId) {
 }
 // --- TEST ADMIN DE LIVRAISON SMS (Moov/Celtiis/MTN) ---
 app.get("/admin/debug-sms/:phone", requireAdmin, async (req, res) => {
+  if (!req.adminSession || req.adminSession.role !== "super_admin") return res.status(403).send("Accès réservé au super administrateur.");
   const phone = cleanBeninPhone(req.params.phone);
   const message = String(req.query.message || "Test TrouveMoi. Votre code est 123456.").slice(0, 160);
   if (!phone) return res.status(400).json({ ok: false, error: "Numéro invalide" });
@@ -398,57 +441,6 @@ app.get("/admin/debug-sms/:phone", requireAdmin, async (req, res) => {
   return res.json({ ok: true, sent: result, deliveryReport: dlr });
 });
 // --- FONCTION D'ENVOI WHATSAPP (via Infobip) ---
-async function sendWhatsAppInfobip(telephone, codeOtp) {
-  if (!process.env.INFOBIP_API_KEY || !process.env.INFOBIP_BASE_URL) {
-    console.error("❌ Infobip WhatsApp non configuré");
-    return { error: "Configuration manquante" };
-  }
-
-  try {
-    let cleanPhone = String(telephone).replace(/\D/g, "");
-    if (cleanPhone.startsWith("00")) cleanPhone = cleanPhone.substring(2);
-    if (!cleanPhone.startsWith("229")) cleanPhone = "229" + cleanPhone;
-
-    const url = `https://${process.env.INFOBIP_BASE_URL}/whatsapp/1/message/template`;
-
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Authorization": `App ${process.env.INFOBIP_API_KEY}`,
-        "Content-Type": "application/json",
-        "Accept": "application/json"
-      },
-      body: JSON.stringify({
-        messages: [{
-          from: "2290196579102", 
-          to: cleanPhone,
-          content: {
-            templateName: "nom_de_votre_template_fr", // À remplacer par votre vrai nom de template
-            templateData: {
-              body: {
-                placeholders: [codeOtp] 
-              }
-            },
-            language: "fr"
-          }
-        }]
-      })
-    });
-
-    const data = await response.json();
-    console.log("📱 WhatsApp Infobip réponse :", JSON.stringify(data));
-
-    if (data.messages && data.messages[0] && data.messages[0].status?.groupId === 1) {
-      return { success: true };
-    } else {
-      console.error("❌ WhatsApp erreur :", data.messages?.[0]?.status?.description);
-      return { error: true };
-    }
-  } catch (error) {
-    console.error("❌ Erreur WhatsApp Infobip :", error.message);
-    return { error: true };
-  }
-}
 
 // --- FONCTION D'ENVOI D'EMAIL VIA INFOBIP ---
 async function sendEmailInfobip(toEmail, subject, htmlContent) {
@@ -492,72 +484,64 @@ async function sendEmailInfobip(toEmail, subject, htmlContent) {
     return { success: false, error: error.message };
   }
 }
-    // --- 1. FONCTION POUR L'OTP (WhatsApp > Email > SMS) ---
+// --- CASCADE UNIQUE : WhatsApp > Email > SMS ---
+const { createNotifier } = require("./notify");
+const notify = createNotifier({
+  sendWhatsApp: (tel, text) => sendWhatsAppInfobip(tel, text),
+  sendEmail: (to, subject, html) => sendEmailInfobip(to, subject, html),
+  sendSMS: (tel, text) => sendSMS(tel, text),
+  whatsappEnabled: () => process.env.WHATSAPP_NOTIF_ENABLED === "true" || process.env.WHATSAPP_OTP_ENABLED === "true"
+});
+
+// --- FACTURES (accusé de réception + conservation) ---
+const { createInvoice } = require("./invoice");
+const { debitWallet } = require("./wallet");
+const DEFAULT_PAYER_EMAIL = "client@trouvemoi.bj";
+const validEmail = (e) => (e && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e !== DEFAULT_PAYER_EMAIL ? e : null);
+// L'adresse e-mail utilisée lors du paiement est prioritaire, sinon l'e-mail du profil
+async function facturer(data) {
+  let pro = null;
+  if (data.proId) {
+    try { pro = (await pool.query(`SELECT full_name, company_name, phone, whatsapp_number, contact_email FROM professional_applications WHERE id = $1`, [data.proId])).rows[0] || null; } catch (e) {}
+  }
+  return createInvoice(pool, notify, {
+    ...data,
+    payerName: data.payerName || (pro && (pro.company_name || pro.full_name)) || "Client",
+    payerPhone: data.payerPhone || (pro && pro.phone) || null,
+    payerEmail: validEmail(data.payerEmail) || validEmail(pro && pro.contact_email),
+    whatsapp: data.whatsapp || (pro && pro.whatsapp_number) || null
+  }, APP_URL);
+}
+app.locals.sendEmail = sendEmailInfobip;
+app.locals.facturer = facturer;
+
+// Consultation / impression d'une facture via son jeton secret
+app.get("/facture/:token", async (req, res) => {
+  try {
+    if (!/^[a-f0-9]{48}$/.test(req.params.token)) return res.status(404).send("Facture introuvable");
+    const r = await pool.query(`SELECT html FROM invoices WHERE access_token = $1`, [req.params.token]);
+    if (!r.rows.length) return res.status(404).send("Facture introuvable");
+    res.set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex" }).send(r.rows[0].html);
+  } catch (e) { res.status(500).send("Erreur"); }
+});
+
+// --- 1. OTP ---
 async function envoyerOTP(userPhone, userEmail, otpCode) {
-  let messageSent = false;
-  const textMessage = `Votre code de vérification Trouvemoi est : ${otpCode}`;
-  
-  // L'interrupteur : on regarde si WhatsApp est activé dans Render
-  const whatsappEnabled = process.env.WHATSAPP_OTP_ENABLED === "true";
-
-  // A. Tenter WhatsApp (seulement si l'interrupteur est sur true)
-  if (whatsappEnabled && userPhone) {
-    try {
-      await sendWhatsAppInfobip(userPhone, textMessage);
-      console.log("✅ OTP envoyé par WhatsApp");
-      messageSent = true;
-    } catch (error) {
-      console.log("⚠️ Échec WhatsApp, on tente l'email...");
-    }
-  }
-
-  // B. Tenter Email (si WhatsApp a échoué ou est désactivé, et que l'email existe)
-  if (!messageSent && userEmail) {
-    const emailResult = await sendEmailInfobip(
-      userEmail, 
-      "Code de vérification TrouveMoi", 
-      `<p>${textMessage}</p>`
-    );
-    if (emailResult.success) {
-      console.log("✅ OTP envoyé par Email");
-      messageSent = true;
-    }
-  }
-
-  // C. Tenter SMS (Dernier recours)
-  if (!messageSent && userPhone) {
-    try {
-    await sendSMS(userPhone, `Votre code de vérification TrouveMoi est : ${otpCode}, pour votre sécurité, ne le partagez à personne. Le code expire dans 15 minutes.`);
-      console.log("✅ OTP envoyé par SMS");
-      messageSent = true;
-    } catch (error) {
-      console.error("❌ ÉCHEC TOTAL : Impossible d'envoyer l'OTP.");
-    }
-  }
-
-  return messageSent;
+  // Pour l'OTP, WhatsApp suit son propre interrupteur
+  const result = await notify({
+    phone: userPhone,
+    email: userEmail,
+    subject: "Code de vérification TrouveMoi",
+    text: `Votre code de vérification TrouveMoi est : ${otpCode}`,
+    smsText: `Votre code de vérification TrouveMoi est : ${otpCode}, pour votre sécurité, ne le partagez à personne. Le code expire dans 15 minutes.`
+  });
+  return result.success;
 }
 
-// --- 2. FONCTION POUR LE MESSAGE DE BIENVENUE (Email + WhatsApp, sinon SMS) ---
+// --- 2. BIENVENUE ---
 async function envoyerBienvenue(userPhone, userEmail, userName) {
-  let atLeastOneSent = false;
-  const textMessage = `Bienvenue ${userName} sur Trouvemoi.bj ! Votre compte est validé.`;
-
-  // A. Envoyer sur WhatsApp ET Email en même temps (si dispos)
-  if (userPhone) {
-    await sendWhatsAppInfobip(userPhone, textMessage).catch(() => console.log("⚠️ Échec WhatsApp Bienvenue"));
-    atLeastOneSent = true;
-  }
-
-  if (userEmail) {
-    await sendEmailInfobip(userEmail, "Bienvenue sur Trouvemoi !", `<h1>${textMessage}</h1>`).catch(() => console.log("⚠️ Échec Email Bienvenue"));
-    atLeastOneSent = true;
-  }
-
-  // B. Si aucun des deux n'était disponible, on tente le SMS
-  if (!atLeastOneSent && userPhone) {
-    await sendSMS(userPhone, `Trouvemoi: ${textMessage}`).catch(() => console.log("❌ Échec SMS Bienvenue"));
-  }
+  const text = `Bienvenue ${userName} sur Trouvemoi.bj ! Votre compte est validé.`;
+  return notify({ phone: userPhone, email: userEmail, subject: "Bienvenue sur Trouvemoi !", text, html: `<h1>${escapeHtml(text)}</h1>`, smsText: `Trouvemoi: ${text}` });
 }
   // --- FONCTION D'ENVOI WHATSAPP (via Infobip) ---
 async function sendWhatsAppInfobip(telephone, codeOtp) {
@@ -582,10 +566,10 @@ async function sendWhatsAppInfobip(telephone, codeOtp) {
       },
       body: JSON.stringify({
         messages: [{
-          from: "2290196579102", // 👈 Votre numéro
+          from: process.env.WHATSAPP_SENDER || "2290196579102",
           to: cleanPhone,
           content: {
-            templateName: "nom_de_votre_template_fr", // ⚠️ À remplacer par le vrai nom
+            templateName: process.env.WHATSAPP_TEMPLATE_NAME || "nom_de_votre_template_fr",
             templateData: {
               body: {
                 placeholders: [codeOtp]
@@ -649,8 +633,8 @@ async function setProCookie(res, proId) {
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   await pool.query(
     `INSERT INTO professional_sessions (token_hash, pro_id, expires_at)
-     VALUES ($1, $2, NOW() + INTERVAL '24 hours')`,
-    [tokenHash, proId]
+     VALUES ($1, $2, NOW() + ($3 || ' minutes')::interval)`,
+    [tokenHash, proId, String(PRO_IDLE_MINUTES)]
   );
   res.append(
     "Set-Cookie",
@@ -684,6 +668,7 @@ async function getConnectedPro(req) {
   const token = readCookie(req, "tm_pro_session");
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  // Fenêtre glissante : chaque activité repousse l'expiration de 10 minutes
   const result = await pool.query(
     `SELECT pa.*
      FROM professional_sessions ps
@@ -694,8 +679,24 @@ async function getConnectedPro(req) {
        AND pa.status = 'approved'`,
     [tokenHash]
   );
+  if (result.rows.length) {
+    pool.query(
+      `UPDATE professional_sessions SET expires_at = NOW() + ($2 || ' minutes')::interval
+       WHERE token_hash = $1 AND expires_at < NOW() + ($3 || ' minutes')::interval`,
+      [tokenHash, String(PRO_IDLE_MINUTES), String(PRO_IDLE_MINUTES - 1)]
+    ).catch(() => {});
+  }
   return result.rows.length ? { pro: result.rows[0], code: result.rows[0].pro_code } : null;
 }
+async function logFailedLogin(actor, identifier, req) {
+  try {
+    await pool.query(
+      `INSERT INTO failed_logins (actor, identifier, ip, user_agent) VALUES ($1, $2, $3, $4)`,
+      [actor, String(identifier || "").slice(0, 255), req.ip || null, String(req.get("user-agent") || "").slice(0, 300)]
+    );
+  } catch (e) { console.error("[FAILED_LOGIN]", e.message); }
+}
+app.locals.logFailedLogin = logFailedLogin;
 async function logAdminAction(action, targetType, targetId, details) { try { await pool.query(`INSERT INTO admin_logs (action, target_type, target_id, details) VALUES ($1, $2, $3, $4)`, [action, targetType, targetId, details]); } catch (e) {} }
 async function verifyRecaptcha(token, ip) {
   const secret = process.env.RECAPTCHA_SECRET_KEY;
@@ -782,7 +783,7 @@ async function requireAdmin(req, res, next) {
   }
   // ✅ CORRECTION : injecter role et email si absents du token
 session.role = session.role || "super_admin";
-session.email = session.email || "admin@trouvemoi.bj";
+session.email = session.email || "contact@trouvemoi.bj";
 req.adminSession = session;
 next();
 }
@@ -832,7 +833,7 @@ try {
     }); 
     if (!res.ok) return { success: false }; 
     const data = await res.json(); 
-    return { success: data.status === "SUCCESS" && Number(data.amount) >= minAmount, amount: Number(data.amount || 0), reference: data.reference }; 
+    return { success: data.status === "SUCCESS" && Number(data.amount) >= minAmount, amount: Number(data.amount || 0), reference: data.reference, email: (data.client && data.client.email) || data.email || null }; 
   } catch (e) { return { success: false }; } 
 }
 
@@ -855,6 +856,8 @@ async function verifySasPayTransaction(paymentId) {
       success: transaction.status === "SUCCESS",
       amount: Number(transaction.amount || 0),
       reference: transaction.reference || paymentId,
+      description: transaction.description || "",
+      email: (transaction.customer && transaction.customer.email) || transaction.customer_email || null,
       method: transaction.network || "mobile_money"
     };
   } catch (e) {
@@ -891,6 +894,7 @@ if (!claimed.rowCount) { await client.query("ROLLBACK"); return { ok: false, rea
     }
     await client.query("COMMIT");
     await logAdminAction("payment_received", "pro", dossierId, `${source} | Montant: ${amount} FCFA | Ref: ${transactionId}`);
+    facturer({ proId: dossierId, serviceLabel: "Inscription professionnel sur TrouveMoi.bj", amount, provider: method === "saspay" ? "saspay" : "kkiapay", transactionRef: transactionId, payerEmail: dossier.contact_email, payerPhone: dossier.phone });
     return { ok: true, alreadyPaid: false };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
@@ -905,33 +909,7 @@ async function processNotifications(limit = 10) { return { sent: 0, total: 0 }; 
 // --- FONCTION DE CASCADE POUR L'EXPIRATION ---
 async function envoyerNotificationExpiration(pro) {
   const message = `Bonjour ${pro.full_name}, votre abonnement TrouveMoi a expiré. Votre profil et vos agences sont masqués. Réglez 600 FCFA pour réactiver votre compte : https://trouvemoi.bj/mon-espace-pro`;
-  let sent = false;
-
-  // 1. Tenter WhatsApp (si le pro a un numéro WhatsApp et que la fonctionnalité est activée)
-  if (pro.whatsapp_number && process.env.WHATSAPP_NOTIF_ENABLED === "true") {
-    try {
-      // Note : Tu devras créer un template WhatsApp "expiration" plus tard. 
-      // Pour l'instant, si ce n'est pas activé, ça passe à l'email.
-      await sendWhatsAppInfobip(pro.whatsapp_number, message);
-      sent = true;
-    } catch (e) { console.log("Échec WhatsApp expiration pour", pro.full_name); }
-  }
-
-  // 2. Tenter Email (si le pro a un email)
-  if (!sent && pro.contact_email) {
-    try {
-      await sendEmailInfobip(pro.contact_email, "Votre abonnement TrouveMoi a expiré", `<p>${message}</p>`);
-      sent = true;
-    } catch (e) { console.log("Échec Email expiration pour", pro.full_name); }
-  }
-
-  // 3. Tenter SMS (en dernier recours, ou si c'est la seule option)
-  if (!sent && pro.phone) {
-    try {
-      await sendSMS(pro.phone, message);
-      sent = true;
-    } catch (e) { console.error("Échec SMS expiration pour", pro.full_name); }
-  }
+  return notify({ phone: pro.phone, whatsapp: pro.whatsapp_number, email: pro.contact_email, subject: "Votre abonnement TrouveMoi a expiré", text: message });
 }
 // ✅ Fonction mise à jour : Nettoyage + Relance SMS automatique
 async function cleanupExpiredDossiers() {
@@ -940,13 +918,10 @@ async function cleanupExpiredDossiers() {
 // AUTO-RENOUVELLEMENT VIA SOLDE
 // ==========================================
 const autoRenewable = await pool.query(`
-  SELECT id, full_name, phone, contact_email,
-         COALESCE(recharge_balance, 0) AS recharge_balance,
-         COALESCE(referral_balance, 0) AS referral_balance,
-         subscription_expires_at
+  SELECT id, full_name, company_name, phone, whatsapp_number, contact_email, subscription_expires_at
   FROM professional_applications
   WHERE status = 'approved'
-    AND subscription_status = 'active'
+    AND subscription_status IN ('active', 'expired')
     AND subscription_expires_at IS NOT NULL
     AND subscription_expires_at <= NOW()
     AND (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) >= 600
@@ -957,67 +932,50 @@ for (const pro of autoRenewable.rows) {
   try {
     await client.query("BEGIN");
     await client.query(`SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ['auto-renew-' + pro.id]);
-    
-    const cur = await client.query(
-      `SELECT recharge_balance, referral_balance FROM professional_applications WHERE id = $1 FOR UPDATE`,
-      [pro.id]
-    );
-    const recharge = Number(cur.rows[0].recharge_balance || 0);
-    const referral = Number(cur.rows[0].referral_balance || 0);
-    const total = recharge + referral;
-    
-    if (total < 600) {
+
+    // Non cumulatif : un seul mois est prélevé, même après plusieurs mois d'expiration
+    const lock = await client.query(
+      `SELECT subscription_expires_at FROM professional_applications WHERE id = $1 FOR UPDATE`, [pro.id]);
+    if (!lock.rows[0].subscription_expires_at || new Date(lock.rows[0].subscription_expires_at) > new Date()) {
       await client.query("ROLLBACK");
       continue;
     }
-    
-    // Débiter d'abord parrainage, ensuite rechargé
-    const fromReferral = Math.min(referral, 600);
-    const fromRecharge = 600 - fromReferral;
-    
-    const updated = await client.query(
-      `UPDATE professional_applications 
-       SET referral_balance = referral_balance - $1,
-           recharge_balance = recharge_balance - $2,
-           subscription_expires_at = subscription_expires_at + INTERVAL '30 days',
-           subscription_status = 'active'
-       WHERE id = $3
-       RETURNING recharge_balance, referral_balance, subscription_expires_at`,
-      [fromReferral, fromRecharge, pro.id]
-    );
-    
-    const after = updated.rows[0];
-    const remaining = Number(after.recharge_balance) + Number(after.referral_balance);
-    
-    // Log wallet_transaction
-    await client.query(`
-      INSERT INTO wallet_transactions (pro_id, type, amount, balance_recharge_after, balance_parrainage_after, description, reference)
-      VALUES ($1, 'debit', 600, $2, $3, 'Renouvellement automatique abonnement (30 jours)', 'auto-renewal')
-    `, [pro.id, after.recharge_balance, after.referral_balance]);
-    
-    // Log admin
-    await pool.query(
-      `INSERT INTO admin_logs (action, target_type, target_id, details, admin_email) 
-       VALUES ('auto_renewal', 'pro', $1, $2, 'system')`,
-      [pro.id, `Renouvellement auto. Solde restant: ${remaining} FCFA`]
-    ).catch(() => {});
-    
-    await client.query("COMMIT");
-    
-    // Notification au pro
-    const msg = `Votre abonnement TrouveMoi a été renouvelé automatiquement (600 FCFA). Solde restant : ${remaining} FCFA.`;
-    
-    if (pro.contact_email) {
-      try {
-        await sendEmailInfobip(pro.contact_email, "✅ Abonnement renouvelé automatiquement", `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`);
-      } catch (e) { console.error("Erreur email auto-renew:", e.message); }
-    } else if (pro.phone) {
-      try {
-        await sendSMS(pro.phone, `TrouveMoi: ${msg}`);
-      } catch (e) { console.error("Erreur SMS auto-renew:", e.message); }
+
+    // Agences facturables (ouvertes, non supprimées, hors période gratuite)
+    const ag = await client.query(
+      `SELECT COUNT(*)::int AS n FROM agencies
+       WHERE parent_pro_id = $1 AND status = 'approved' AND deleted_at IS NULL AND closed_at IS NULL
+         AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [pro.id]);
+    const amount = (1 + (ag.rows[0].n || 0)) * 600;
+
+    const ref = `auto-renewal-${pro.id}-${Date.now()}`;
+    const debit = await debitWallet(client, pro.id, amount, "Renouvellement automatique abonnement (30 jours)", ref);
+    if (!debit.ok) {
+      await client.query("ROLLBACK");
+      continue;
     }
-    
-    console.log(`✅ Auto-renouvellement pro #${pro.id} (${pro.full_name}) - solde restant: ${remaining} FCFA`);
+
+    await client.query(
+      `UPDATE professional_applications
+       SET subscription_expires_at = GREATEST(NOW(), subscription_expires_at) + INTERVAL '30 days',
+           subscription_status = 'active'
+       WHERE id = $1`, [pro.id]);
+    await client.query(
+      `INSERT INTO subscription_payments (pro_id, transaction_id, amount) VALUES ($1, $2, $3)`,
+      [pro.id, ref, amount]);
+    await client.query(
+      `INSERT INTO admin_logs (action, target_type, target_id, details, admin_email)
+       VALUES ('auto_renewal', 'pro', $1, $2, 'system')`,
+      [pro.id, `Renouvellement auto ${amount} FCFA. Solde restant: ${debit.rechargeAfter + debit.referralAfter} FCFA`]
+    ).catch(() => {});
+    await client.query("COMMIT");
+
+    const remaining = debit.rechargeAfter + debit.referralAfter;
+    const msg = `Votre abonnement TrouveMoi a été renouvelé automatiquement (${amount} FCFA, 30 jours). Solde restant : ${remaining} FCFA.`;
+    await notify({ phone: pro.phone, whatsapp: pro.whatsapp_number, email: pro.contact_email,
+      subject: "Abonnement renouvelé automatiquement", text: msg, html: `<p>Bonjour ${pro.full_name},</p><p>${msg}</p>`, smsText: msg });
+    facturer({ proId: pro.id, serviceLabel: "Renouvellement automatique de l'abonnement TrouveMoi.bj (30 jours)", amount, provider: "wallet", transactionRef: ref });
+    console.log(`✅ Auto-renouvellement pro #${pro.id} - ${amount} FCFA, solde restant: ${remaining} FCFA`);
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     console.error(`Erreur auto-renew pro #${pro.id}:`, e.message);
@@ -1178,7 +1136,7 @@ img { max-width: 100%; }
         .button.whatsapp, .whatsapp { color: white; font-weight: 700; }
         button:disabled, .button[disabled] { opacity: .55; cursor: not-allowed; transform: none; box-shadow: none; }
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-        .whatsapp { background: #25d366; } .whatsapp:hover { background: #1da851; box-shadow: 0 10px 15px -3px rgba(37, 211, 102, 0.3); }
+        .whatsapp { background: #128c4a; } .whatsapp:hover { background: #0b6b37; box-shadow: 0 10px 15px -3px rgba(37, 211, 102, 0.3); }
         .pros-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 24px; }
         .pro-card { background: white; border-radius: 20px; padding: 24px; border: 1px solid #f1f5f9; box-shadow: 0 4px 15px rgba(0,0,0,0.03); display: flex; flex-direction: column; transition: all 0.3s ease; position: relative; overflow: hidden; }
         .pro-card:hover { transform: translateY(-4px); box-shadow: 0 18px 36px -10px rgba(30,64,175,0.22); border-color: #bfdbfe; }
@@ -1186,7 +1144,7 @@ img { max-width: 100%; }
         .pro-meta { font-size: 13px; color: #64748b; font-weight: 500; }
         .pro-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
         .pro-actions a { padding: 10px; font-size: 13px; border-radius: 10px; margin: 0; text-align: center; font-weight: 600; }
-        .pro-profile-link { grid-column: span 2; background: #f1f5f9; color: #334155; font-weight: 700; }
+        .pro-profile-link { grid-column: span 2; background: #1e3a8a; color: #ffffff; font-weight: 700; }
         .badge { display: inline-block; padding: 6px 12px; border-radius: 30px; font-size: 12px; font-weight: 700; text-transform: uppercase; }
         .kyc-tick { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; background: #3b82f6; color: white; border-radius: 50%; font-size: 11px; font-weight: bold; margin-left: 6px; vertical-align: middle; box-shadow: 0 2px 5px rgba(59,130,246,0.4); }
         .kyc-tick-lg { width: 24px; height: 24px; font-size: 14px; margin-left: 8px; }
@@ -1699,7 +1657,7 @@ app.post("/api/check-doublon", express.json(), async (req, res) => {
   try {
     // On cherche si le NPI OU le téléphone existe déjà
     const result = await pool.query(
-      `SELECT tracking_code, status, payment_status FROM professional_applications WHERE npi = $1 OR phone = $2 LIMIT 1`, 
+      `SELECT tracking_code, status, payment_status FROM professional_applications WHERE npi = $1 OR phone = $2 ORDER BY (payment_status = 'unpaid') DESC, id DESC LIMIT 1`, 
       [npi, phone]
     );
 
@@ -1826,20 +1784,42 @@ app.get("/manifest.json", (req, res) => {
 app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
   // 👈 On récupère bien "description" et "network" ici
   const { montant, telephone, nom, email, description, network } = req.body;
-  // 🛡️ SÉCURITÉ : On force le montant côté serveur pour éviter les triches
-let montantSecurise = parseInt(montant);
+    const desc = String(description || "");
+  const NETWORKS = ["mtn_bj", "moov_bj", "celtiis_bj"];
+  if (network && !NETWORKS.includes(network)) return res.status(400).json({ ok: false, error: "Réseau invalide." });
+  if (!/^\+?[0-9]{8,15}$/.test(String(telephone || ""))) return res.status(400).json({ ok: false, error: "Numéro de téléphone invalide." });
 
-if (description && description.startsWith("INSCRIPTION|")) {
-  montantSecurise = 1500;
-} else if (description && description.startsWith("RENOUVELLEMENT|")) {
-  montantSecurise = 600;
-} else if (description && description.startsWith("PROMO|")) {
-  // Pour les promos, on s'assure que le montant minimum est de 2000
-  if (montantSecurise < 2000) montantSecurise = 2000;
-}
-  
-  if (!montant || !telephone) {
-    return res.status(400).json({ ok: false, error: "Montant et téléphone requis." });
+  // 🛡️ SÉCURITÉ : le montant est forcé côté serveur selon le type de paiement
+  let montantSecurise = parseInt(montant, 10);
+  try {
+    if (desc.startsWith("INSCRIPTION|")) {
+      montantSecurise = 1500;
+    } else if (desc.startsWith("RENOUVELLEMENT|") || desc.startsWith("RECHARGE|") || desc.startsWith("PROMO|") || desc.startsWith("AGENCE|")) {
+      const connected = await getConnectedPro(req);
+      const refId = parseInt(desc.split("|")[1], 10);
+      if (!connected) return res.status(401).json({ ok: false, error: "Veuillez vous reconnecter." });
+      if (desc.startsWith("AGENCE|")) {
+        const agc = await pool.query(`SELECT id FROM agencies WHERE id = $1 AND parent_pro_id = $2 AND status = 'pending_payment'`, [refId, connected.pro.id]);
+        if (!agc.rows.length) return res.status(400).json({ ok: false, error: "Agence introuvable." });
+        montantSecurise = 1500;
+      } else if (desc.startsWith("PROMO|")) {
+        const pr = await pool.query(`SELECT duration_days FROM promotions WHERE id = $1 AND pro_id = $2 AND status = 'pending_payment'`, [refId, connected.pro.id]);
+        if (!pr.rows.length) return res.status(400).json({ ok: false, error: "Promotion introuvable." });
+        montantSecurise = { 3: 2000, 7: 3000, 15: 5000, 30: 8000 }[pr.rows[0].duration_days] || 2000;
+      } else {
+        if (refId !== connected.pro.id) return res.status(403).json({ ok: false, error: "Accès refusé." });
+        if (desc.startsWith("RENOUVELLEMENT|")) {
+          const ag = await pool.query(`SELECT COUNT(*)::int AS n FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND closed_at IS NULL AND billing_starts_at IS NOT NULL AND billing_starts_at <= NOW()`, [connected.pro.id]);
+          montantSecurise = (ag.rows[0].n + 1) * 600;
+        }
+      }
+    }
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: "Erreur serveur." });
+  }
+
+  if (!Number.isInteger(montantSecurise) || montantSecurise < 100 || montantSecurise > 1000000) {
+    return res.status(400).json({ ok: false, error: "Montant invalide (minimum 100 FCFA)." });
   }
 
   const idempotencyKey = crypto.randomUUID(); 
@@ -1856,7 +1836,7 @@ if (description && description.startsWith("INSCRIPTION|")) {
         amount: String(montantSecurise), 
         currency: "XOF",
         country: "BJ",
-        description: description || "Paiement TrouveMoi", // 👈 On utilise la description reçue
+        description: desc || "Paiement TrouveMoi",
         customer: {
           email: String(email || "client@trouvemoi.bj"),
           first_name: String(nom || "Donateur"),
@@ -1997,17 +1977,17 @@ app.get("/soutenir", async (req, res) => {
 
   <div id="name-field" style="margin-bottom:15px;">
     <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre nom :</label>
-    <input type="text" id="donor-name" placeholder="Ex: Jean Dupont" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+    <input type="text" id="donor-name" placeholder="toto" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
   </div>
 
   <div style="margin-bottom:15px;">
     <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre Email (obligatoire pour SasPay) :</label>
-    <input type="email" id="donor-email" placeholder="Ex: jean@gmail.com" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+    <input type="email" id="donor-email" placeholder="toto@exemple.com" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
   </div>
 
   <div style="margin-bottom:20px;">
     <label style="display:block; font-weight:bold; margin-bottom:5px;">Votre numéro (Mobile Money) :</label>
-    <input type="tel" id="donor-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+    <input type="tel" id="donor-phone" placeholder="01XXXXXXXX" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
   </div>
 
  <div style="margin-bottom:20px;">
@@ -2036,7 +2016,7 @@ app.get("/soutenir", async (req, res) => {
 </div>
   <div style="display:flex; gap:10px;">
     <button type="button" onclick="retourEtape1()" style="width:30%; padding:15px; background:#e2e8f0; color:#475569; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">Annuler</button>
-    <button type="button" onclick="payerDonSasPay(event)" style="width:70%; padding:15px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">💳 Payer maintenant</button>
+    <button type="button" id="btn-payer-saspay" onclick="payerDonSasPay(event)" style="width:70%; padding:15px; background:#10b981; color:white; border:none; border-radius:12px; font-weight:bold; cursor:pointer;">💳 Payer maintenant</button>
   </div>
 </div>
     <p style="margin-top:20px;"><a href="/" style="color:#6b7280; font-size:14px;">← Retour à l'accueil</a></p>
@@ -2078,7 +2058,7 @@ const network = networkRadio ? networkRadio.value : "mtn_bj";
   let donorName = isAnon ? "Anonyme" : document.getElementById('donor-name').value.trim();
 
   if (!email || !email.includes('@')) { alert("Veuillez entrer une adresse email valide."); return; }
-  if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Veuillez entrer un numéro de téléphone valide (ex: 0196579102)."); return; }
+  if (!phone || !/^01[0-9]{8}$/.test(phone)) { alert("Veuillez entrer un numéro de téléphone valide (ex: 01XXXXXXXX)."); return; }
   if (!isAnon && !donorName) { alert("Veuillez entrer votre nom ou cocher 'Anonyme'."); return; }
 
   const btn = document.getElementById('btn-payer-saspay');
@@ -2207,7 +2187,8 @@ if (!claimed.rowCount) { await client.query("ROLLBACK"); return res.redirect(303
       await client.query("COMMIT");
 
       return res.send(page("Merci !", `
-        <section class="card" style="text-align:center; margin:60px auto; max-width:500px;">
+        <script>document.addEventListener("DOMContentLoaded",function(){ Swal.fire({icon:"success",title:"Don réussi !",text:"Merci pour votre soutien.",confirmButtonColor:"#10b981",timer:3000,timerProgressBar:true}); });</script>
+        <section class="card" style="text-align:center; margin:60px auto; max-width:500px; border-top:6px solid #10b981;">
           <h1 style="color:#10b981;">❤️ Merci infiniment !</h1>
           <p>Votre don de <strong>${verification.amount} FCFA</strong> a bien été reçu.</p>
           <p>Il nous aidera à améliorer TrouveMoi chaque jour.</p>
@@ -2217,11 +2198,25 @@ if (!claimed.rowCount) { await client.query("ROLLBACK"); return res.redirect(303
     }
     
     await client.query("ROLLBACK");
-    res.redirect(303, "/");
+    res.status(402).send(page("Don non abouti", `
+      <section class="card" style="text-align:center; margin:60px auto; max-width:500px; border-top:6px solid #ef4444;">
+        <div style="width:84px; height:84px; line-height:84px; margin:0 auto 16px; border-radius:50%; background:#ef44441a; color:#ef4444; font-size:44px; font-weight:800;">✕</div>
+        <h1 style="color:#ef4444;">Don non abouti</h1>
+        <p>Votre paiement n'a pas pu être confirmé. Aucun montant n'a été pris en compte.</p>
+        <a href="/soutenir" class="button" style="margin-top:20px; width:100%;">Réessayer</a>
+      </section>
+      <script>document.addEventListener("DOMContentLoaded",function(){ Swal.fire({icon:"error",title:"Paiement échoué",text:"Votre don n'a pas été confirmé.",confirmButtonColor:"#ef4444"}); });</script>`, null));
   } catch (e) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur don :", e.message);
-    res.redirect(303, "/");
+    res.status(402).send(page("Don non abouti", `
+      <section class="card" style="text-align:center; margin:60px auto; max-width:500px; border-top:6px solid #ef4444;">
+        <div style="width:84px; height:84px; line-height:84px; margin:0 auto 16px; border-radius:50%; background:#ef44441a; color:#ef4444; font-size:44px; font-weight:800;">✕</div>
+        <h1 style="color:#ef4444;">Don non abouti</h1>
+        <p>Votre paiement n'a pas pu être confirmé. Aucun montant n'a été pris en compte.</p>
+        <a href="/soutenir" class="button" style="margin-top:20px; width:100%;">Réessayer</a>
+      </section>
+      <script>document.addEventListener("DOMContentLoaded",function(){ Swal.fire({icon:"error",title:"Paiement échoué",text:"Votre don n'a pas été confirmé.",confirmButtonColor:"#ef4444"}); });</script>`, null));
   } finally {
     client.release();
   }
@@ -2392,6 +2387,9 @@ const adminRoutes = require('./route/admin');
 const billetterieRoutes = require('./route/billetterie');
 
 // --- BRANCHEMENT DES ROUTES ---
+const { trackingMiddleware, trafficRouter } = require('./traffic');
+app.use(trackingMiddleware(pool));
+app.use('/admin', trafficRouter(express, pool, page, requireAdmin, escapeHtml));
 app.use((req, res, next) => {
   const MAINTENANCE_MODE = process.env.MAINTENANCE_MODE === "true";
 
@@ -2424,10 +2422,24 @@ app.use('/mon-espace-pro', proRoutes(pool, page, getConnectedPro, escapeHtml, up
 
 app.use('/', emploisRoutes(pool, page, getConnectedPro, escapeHtml, cleanBeninPhone, ["CDI", "CDD"], logAdminAction, 15));
 
+const directRouter = require('./route/direct')(express, pool, page, escapeHtml, getConnectedPro, requireAdmin, verifyCsrf, getCsrf, logAdminAction, notify, cleanBeninPhone, VILLES_BENIN, COOKIE_SECURE);
+app.use('/', directRouter);
+app.use('/', require('./route/agence-extras')(pool, page, getConnectedPro, escapeHtml, upload, uploadToCloudinary, takeRateLimit, COOKIE_SECURE));
 app.use('/', agencesRoutes(pool, page, getConnectedPro, escapeHtml, safeCoord, cleanBeninPhone, upload, uploadToCloudinary, deleteFromCloudinary, BYPASS_PAYMENT, verifyKkiapayTransaction));
 
-app.use('/admin', adminRoutes(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, null, verifySessionToken, readCookie, clearSessionCookie, createSessionToken, setSessionCookie, safeEqual, process.env.ADMIN_PASSWORD, verifyTotp, process.env.ADMIN_TOTP_SECRET, SESSION_COOKIE, SESSION_DURATION, logAdminAction, takeRateLimit, clearRateLimit, generateUniqueProCode, deleteFromCloudinary, sendSMS));
-app.use('/', billetterieRoutes(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary, sendSMS, sendEmailInfobip));
+app.use('/', require('./route/prestataires')(express, pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, takeRateLimit, logAdminAction));
+app.use('/admin', adminRoutes(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, null, verifySessionToken, readCookie, clearSessionCookie, createSessionToken, setSessionCookie, safeEqual, process.env.ADMIN_PASSWORD, verifyTotp, process.env.ADMIN_TOTP_SECRET, SESSION_COOKIE, SESSION_DURATION, logAdminAction, takeRateLimit, clearRateLimit, generateUniqueProCode, deleteFromCloudinary, sendSMS, upload, uploadToCloudinary));
+app.use('/', billetterieRoutes(pool, page, escapeHtml, requireAdmin, verifyCsrf, getCsrf, logAdminAction, verifyKkiapayTransaction, takeRateLimit, APP_URL, upload, uploadToCloudinary, sendSMS, sendEmailInfobip, notify, facturer));
+app.get("/admin/purge", requireAdmin, async (req, res) => {
+  if (req.adminSession.role !== "super_admin") return res.status(403).json({ error: "Interdit" });
+  try {
+    setPool(pool);
+    res.json(await runDataPurge());
+  } catch (err) {
+    console.error("[ADMIN_PURGE]", err);
+    res.status(500).json({ error: "Erreur" });
+  }
+});
 // --- PAGE 404 ---
 app.use((req, res) => {
   res.status(404).send(page("Page introuvable", `
@@ -2642,6 +2654,61 @@ async function startServer() {
       visitor_id VARCHAR(100) PRIMARY KEY, code VARCHAR(50), full_name VARCHAR(255), phone VARCHAR(50), password_hash TEXT, created_at TIMESTAMP DEFAULT NOW()
     )`);
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
+    await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS email VARCHAR(254)`);
+    await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS id SERIAL`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS service_requests (
+      id SERIAL PRIMARY KEY, client_id INTEGER, client_first_name VARCHAR(100), client_phone VARCHAR(50),
+      city VARCHAR(100), quartier VARCHAR(80), category VARCHAR(80), description VARCHAR(200),
+      status VARCHAR(30) NOT NULL DEFAULT 'pending_moderation',
+      consent_given BOOLEAN DEFAULT false, consent_given_at TIMESTAMP,
+      moderated_by INTEGER, moderated_at TIMESTAMP, rejection_reason TEXT, expires_at TIMESTAMP,
+      taken_by INTEGER, taken_at TIMESTAMP, closed_at TIMESTAMP,
+      client_confirmed_contact BOOLEAN DEFAULT false, client_reported_no_contact BOOLEAN DEFAULT false,
+      client_reported_no_contact_at TIMESTAMP, pro_penalty_applied BOOLEAN DEFAULT false,
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_service_requests_feed ON service_requests (status, city, expires_at)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS pro_daily_demand_quota (
+      pro_id INTEGER NOT NULL, day DATE NOT NULL, taken_count INTEGER NOT NULL DEFAULT 0, penalty_count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (pro_id, day)
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS pro_penalty_notices (
+      id SERIAL PRIMARY KEY, pro_id INTEGER NOT NULL, request_id INTEGER NOT NULL, client_first_name VARCHAR(100), quartier VARCHAR(80),
+      read_at TIMESTAMP, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_penalty_notices_pro ON pro_penalty_notices (pro_id, request_id)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS notifications_log (
+      id SERIAL PRIMARY KEY, kind VARCHAR(40), pro_id INTEGER, request_id INTEGER, channel VARCHAR(20), note TEXT, day DATE, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`ALTER TABLE notifications_log ADD COLUMN IF NOT EXISTS day DATE`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS uq_notif_daily_reminder ON notifications_log (pro_id, day) WHERE kind = 'daily_reminder'`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS staff_agents (
+      id SERIAL PRIMARY KEY, name VARCHAR(100) NOT NULL, phone VARCHAR(20), kind VARCHAR(10) NOT NULL DEFAULT 'terrain',
+      code VARCHAR(20) UNIQUE NOT NULL, admin_user_id INTEGER REFERENCES admin_users(id) ON DELETE SET NULL,
+      is_active BOOLEAN DEFAULT true, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS kyc_decisions (
+      id SERIAL PRIMARY KEY, pro_id INTEGER NOT NULL REFERENCES professional_applications(id) ON DELETE CASCADE,
+      admin_id INTEGER REFERENCES admin_users(id) ON DELETE SET NULL, decision VARCHAR(20) NOT NULL, reason TEXT, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_kyc_decisions_admin ON kyc_decisions (admin_id, created_at)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS agent_code VARCHAR(20)`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_pro_apps_agent ON professional_applications (agent_code, created_at)`);
+    await pool.query(`ALTER TABLE admin_users ADD COLUMN IF NOT EXISTS personal_email VARCHAR(254)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS admin_login_codes (
+      id VARCHAR(64) PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+      code_hash VARCHAR(64) NOT NULL, attempts INTEGER DEFAULT 0, expires_at TIMESTAMP NOT NULL
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS site_visits (
+      id BIGSERIAL PRIMARY KEY, created_at TIMESTAMP DEFAULT NOW(), visit_day DATE NOT NULL, country CHAR(2) DEFAULT 'ZZ',
+      path VARCHAR(120), fingerprint VARCHAR(24)
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_site_visits_created ON site_visits (created_at)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS blog_posts (
+      id SERIAL PRIMARY KEY, title VARCHAR(255) NOT NULL, slug VARCHAR(300) UNIQUE NOT NULL, content TEXT NOT NULL,
+      published BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT NOW()
+    )`);
 
     // wallet_transactions
     await pool.query(`CREATE TABLE IF NOT EXISTS wallet_transactions (
@@ -2865,6 +2932,16 @@ async function startServer() {
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_4_desc TEXT`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5 TEXT`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5_desc TEXT`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_1_name VARCHAR(80)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_1_price INTEGER`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_2_name VARCHAR(80)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_2_price INTEGER`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_3_name VARCHAR(80)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_3_price INTEGER`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_4_name VARCHAR(80)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_4_price INTEGER`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5_name VARCHAR(80)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS photo_galerie_5_price INTEGER`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS kyc_verified BOOLEAN DEFAULT false`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS subscription_expires_at TIMESTAMP`);
     await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS subscription_status VARCHAR(50) DEFAULT 'active'`);
@@ -2888,6 +2965,50 @@ async function startServer() {
     await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS horaires_json TEXT`);
     await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS unavailable_until DATE`);
     await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS billing_starts_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS closed_visible_until TIMESTAMP`);
+    // Agences : type (métier/agence), description, photo de profil, catalogue, ID personnel
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS kind VARCHAR(10) DEFAULT 'agence'`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS profession VARCHAR(120)`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS description TEXT`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS profile_photo TEXT`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS catalog_json TEXT`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS personal_code VARCHAR(20)`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS personal_code VARCHAR(20)`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_agencies_personal_code ON agencies(personal_code) WHERE personal_code IS NOT NULL`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pro_personal_code ON professional_applications(personal_code) WHERE personal_code IS NOT NULL`);
+    // Accès employé délégué (révocable par le pro principal)
+    await pool.query(`CREATE TABLE IF NOT EXISTS agency_employee_access (
+      id SERIAL PRIMARY KEY, agency_id INTEGER NOT NULL, parent_pro_id INTEGER NOT NULL, label VARCHAR(100),
+      code_hash VARCHAR(64) NOT NULL UNIQUE, revoked_at TIMESTAMP, last_used_at TIMESTAMP, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS agency_employee_sessions (
+      token_hash VARCHAR(64) PRIMARY KEY, access_id INTEGER NOT NULL, expires_at TIMESTAMP NOT NULL
+    )`);
+    // Promotions : portée agence + interactions façon réseau social
+    await pool.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS agency_id INTEGER`);
+    await pool.query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS all_agencies BOOLEAN DEFAULT FALSE`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS promotion_likes (
+      promo_id INTEGER NOT NULL, visitor_id VARCHAR(100) NOT NULL, created_at TIMESTAMP DEFAULT NOW(), PRIMARY KEY (promo_id, visitor_id)
+    )`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS promotion_comments (
+      id SERIAL PRIMARY KEY, promo_id INTEGER NOT NULL, visitor_id VARCHAR(100), author_name VARCHAR(60) NOT NULL,
+      body VARCHAR(500) NOT NULL, created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_promo_comments_promo ON promotion_comments(promo_id)`);
+    // ID personnel : attribué aux pros/agences existants sans code
+    await pool.query(`UPDATE professional_applications SET personal_code = 'P' || LPAD(id::text, 6, '0') WHERE personal_code IS NULL`);
+    // Attribution automatique à chaque nouvelle inscription (l'id est déjà généré dans un trigger BEFORE INSERT)
+    await pool.query(`CREATE OR REPLACE FUNCTION tm_assign_personal_code() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.personal_code IS NULL THEN NEW.personal_code := TG_ARGV[0] || LPAD(NEW.id::text, 6, '0'); END IF;
+        RETURN NEW;
+      END; $$ LANGUAGE plpgsql`);
+    await pool.query(`DROP TRIGGER IF EXISTS trg_pro_personal_code ON professional_applications`);
+    await pool.query(`CREATE TRIGGER trg_pro_personal_code BEFORE INSERT ON professional_applications FOR EACH ROW EXECUTE FUNCTION tm_assign_personal_code('P')`);
+    await pool.query(`DROP TRIGGER IF EXISTS trg_agency_personal_code ON agencies`);
+    await pool.query(`CREATE TRIGGER trg_agency_personal_code BEFORE INSERT ON agencies FOR EACH ROW EXECUTE FUNCTION tm_assign_personal_code('A')`);
+    await pool.query(`UPDATE agencies SET personal_code = 'A' || LPAD(id::text, 6, '0') WHERE personal_code IS NULL`);
 
     // admin_sessions
     await pool.query(`ALTER TABLE admin_sessions ADD COLUMN IF NOT EXISTS last_activity_at TIMESTAMP`);
@@ -2912,8 +3033,8 @@ async function startServer() {
     if (Number(adminCheck.rows[0].count) === 0) {
       if (process.env.ADMIN_PASSWORD) {
         const hashedPassword = await bcrypt.hash(process.env.ADMIN_PASSWORD, 12);
-        await pool.query(`INSERT INTO admin_users (email, password_hash, role) VALUES ($1, $2, 'super_admin')`, ['admin@trouvemoi.bj', hashedPassword]);
-        console.log("👑 Compte Super Admin initialisé (admin@trouvemoi.bj)");
+        await pool.query(`INSERT INTO admin_users (email, password_hash, role) VALUES ($1, $2, 'super_admin')`, ['contact@trouvemoi.bj', hashedPassword]);
+        console.log("👑 Compte Super Admin initialisé (contact@trouvemoi.bj)");
       } else {
         console.log("⚠️ ADMIN_PASSWORD non défini. Impossible de créer le Super Admin.");
       }
@@ -3078,6 +3199,37 @@ setInterval(async () => {
 }, 5 * 60 * 1000);
 
 console.log("✅ Cron cleanup pending activé (5 min)");
+
+    await pool.query(`CREATE TABLE IF NOT EXISTS purge_logs (id SERIAL PRIMARY KEY, table_name VARCHAR(100), action VARCHAR(20), rows_affected INTEGER, purged_at TIMESTAMP DEFAULT NOW())`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS failed_logins (id SERIAL PRIMARY KEY, actor VARCHAR(10) NOT NULL, identifier VARCHAR(255), ip VARCHAR(64), user_agent TEXT, created_at TIMESTAMP DEFAULT NOW())`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_failed_logins_created ON failed_logins(created_at)`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS invoices (
+      id SERIAL PRIMARY KEY,
+      invoice_number VARCHAR(40) UNIQUE NOT NULL,
+      pro_id INTEGER,
+      client_id INTEGER,
+      service_label TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      payer_name VARCHAR(255),
+      payer_phone VARCHAR(50),
+      payer_email VARCHAR(255),
+      provider VARCHAR(20),
+      transaction_ref VARCHAR(255),
+      html TEXT,
+      created_at TIMESTAMP DEFAULT NOW()
+    )`);
+    await pool.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS access_token VARCHAR(64) UNIQUE`);
+    await pool.query(`CREATE SEQUENCE IF NOT EXISTS invoice_seq START 1`);
+    await pool.query(`ALTER TABLE ticket_orders ADD COLUMN IF NOT EXISTS anonymized_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS anonymized_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE ticket_orders ALTER COLUMN buyer_email DROP NOT NULL`);
+    await pool.query(`ALTER TABLE ticket_orders ALTER COLUMN buyer_phone DROP NOT NULL`);
+    await pool.query(`ALTER TABLE professional_applications ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE agencies ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE reviews ADD COLUMN IF NOT EXISTS rejection_reason TEXT`);
+    await pool.query(`UPDATE admin_users SET email = 'contact@trouvemoi.bj' WHERE email = 'admin@trouvemoi.bj' AND role = 'super_admin'`);
+    startPurgeCron(pool);
+    directRouter.startJobs();
     app.listen(PORT, "0.0.0.0", () => { console.log(`🚀 TrouveMoi démarré sur le port ${PORT}.`); });
   } catch (error) { console.error("❌ Erreur au démarrage :", error); process.exit(1); }
 }

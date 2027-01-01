@@ -1,6 +1,9 @@
 const express = require('express');
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
+const QRCode = require('qrcode');
+const { synonymStems } = require('../synonyms');
+const { renderBlogContent } = require('../blog-format');
 
 module.exports = function(pool, page, getConnectedPro, getOrCreateVisitorId, escapeHtml, renderStars, renderKycBadge, getDisplayName, APP_URL, cleanBeninPhone, takeRateLimit, verifyKkiapayTransaction, settlePayment, PAYMENT_AMOUNT, verifyOTP, QUARTIERS_BENIN, verifyRecaptcha) {
   const opt = (url, w) => String(url || "").replace("/upload/", `/upload/f_auto,q_auto,w_${w}/`);
@@ -24,7 +27,8 @@ const searchAlternatives = word => {
   const set = new Set([w]);
   if (w.length >= 6) set.add(w.slice(0, w.length - 2));
   for (const s of (SYNONYMS[w] || [])) set.add(s);
-  return [...set];
+  for (const s of synonymStems(w)) set.add(s);
+  return [...set].slice(0, 25);
 };
 const addTextFilter = (text, columns, values) => {
   let sql = "";
@@ -59,6 +63,14 @@ const addTextFilter = (text, columns, values) => {
     } catch (e) {
       return false;
     }
+  }
+
+  // Distance à vol d'oiseau (haversine), affichée sur la carte des pros quand le client partage sa position
+  function formatDistanceKm(lat1, lng1, lat2, lng2) {
+    const rad = (d) => d * Math.PI / 180;
+    const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lng2 - lng1) / 2) ** 2;
+    const km = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return km < 1 ? Math.max(10, Math.round(km * 100) * 10) + " m" : km.toFixed(km < 10 ? 1 : 0).replace(".", ",") + " km";
   }
 
   function renderPagination(currentPage, totalPages, baseUrl, queryParams = {}) {
@@ -106,12 +118,12 @@ const addTextFilter = (text, columns, values) => {
         ) rev ON rev.pro_id = p.id
         LEFT JOIN (
           SELECT parent_pro_id, COUNT(*) AS agencies_count 
-          FROM agencies WHERE status = 'approved' GROUP BY parent_pro_id
+          FROM agencies WHERE status = 'approved' AND (closed_at IS NULL OR closed_visible_until > NOW()) GROUP BY parent_pro_id
         ) agc ON agc.parent_pro_id = p.id
         WHERE p.status = 'approved' 
           AND (p.subscription_status IS NULL OR p.subscription_status = 'active')
           AND (p.subscription_expires_at IS NULL OR p.subscription_expires_at > NOW())
-        ORDER BY p.created_at DESC 
+        ORDER BY md5(p.id::text || '${crypto.createHash("md5").update(String(visitorId) + ":" + Math.floor(Date.now() / 3600000)).digest("hex")}')
         LIMIT $1 OFFSET $2
       `;
       const result = await pool.query(query, [limit, offset, visitorId]);
@@ -134,7 +146,7 @@ const addTextFilter = (text, columns, values) => {
         if (rawWa.startsWith("229")) rawWa = rawWa.substring(3);
         const waNumber = /^\d{8,10}$/.test(rawWa) ? "229" + rawWa : null;
 
-        let actionButtons = person.phone_public && cleanPhone ? `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#e0e7ff; color:#1e3a8a;">📞 Appeler</a>${waNumber ? `<a href="https://wa.me/${waNumber}?text=${waInfoText(person, person.city + (person.neighborhood ? "/" + person.neighborhood : ""))}" target="_blank" class="button whatsapp">💬 WhatsApp</a>` : ""}` : `<a href="/contact?pro=${person.id}" class="button" style="background:#e0e7ff; color:#1e3a8a; grid-column: span 2;">📩 Contacter</a>`;
+        let actionButtons = person.phone_public && cleanPhone ? `<a href="tel:+229${escapeHtml(cleanPhone)}" class="button" style="background:#1e3a8a; color:#ffffff;">📞 Appeler</a>${waNumber ? `<a href="https://wa.me/${waNumber}?text=${waInfoText(person, person.city + (person.neighborhood ? "/" + person.neighborhood : ""))}" target="_blank" class="button whatsapp">💬 WhatsApp</a>` : ""}` : `<a href="/contact?pro=${person.id}" class="button" style="background:#1e3a8a; color:#ffffff; grid-column: span 2;">📩 Contacter</a>`;
         const promoBadge = person.has_promo ? `<a href="/promotions" style="position:absolute; top:10px; left:10px; background:#ef4444; color:white; padding:4px 8px; border-radius:6px; font-size:11px; font-weight:bold; text-decoration:none; z-index:2; box-shadow:0 2px 4px rgba(0,0,0,0.2);">🔥 PROMO</a>` : "";
         return `
           <article class="pro-card" style="border-left: 4px solid ${borderColor}; position:relative;">
@@ -149,11 +161,14 @@ const addTextFilter = (text, columns, values) => {
             </div>
             <div class="pro-meta" style="color: ${borderColor}; font-weight: 700; font-size: 11px;">${escapeHtml(person.profession)}</div>
             <div class="pro-meta">📍 ${escapeHtml(person.city)}</div>
-            <div style="margin: 8px 0;">${reviewsCount > 0 ? renderStars(avgRating) + ` <span style="font-size:12px; color:#64748b;">(${reviewsCount})</span>` : `<span style="font-size:12px; color:#94a3b8;">Pas encore d'avis</span>`}</div>
+            <div style="margin: 8px 0;">${reviewsCount > 0 ? renderStars(avgRating) + ` <span style="font-size:12px; color:#64748b;">(${reviewsCount})</span>` : `<span style="font-size:13px; color:#1f2937; font-weight:700;">Pas encore d'avis</span>`}</div>
             <div class="pro-actions">${actionButtons}<a href="/pro/${person.id}" class="button pro-profile-link">Voir le profil →</a></div>
           </article>`;
       }).join("");
 
+      const newPros = (await pool.query(`SELECT COALESCE(NULLIF(company_name, ''), full_name) AS n FROM professional_applications WHERE status = 'approved' AND approved_at > NOW() - INTERVAL '7 days' ORDER BY approved_at DESC LIMIT 5`)).rows;
+      const marqueeText = "Pour trouver un professionnel sur TrouveMoi.bj, tapez le métier recherché, le nom de l'entreprise ou la ville. Les résultats affichent les professionnels vérifiés les plus proches de vous."
+        + newPros.map(r => ` &nbsp;&nbsp;🎉&nbsp; ${escapeHtml(r.n)} vient de s'inscrire sur TrouveMoi`).join("");
       const content = `
         <!-- 🎊 BANDEAU DÉFILANT POUR LES ÉVÉNEMENTS -->
 <style>
@@ -186,7 +201,7 @@ const addTextFilter = (text, columns, values) => {
 
 <div class="marquee-container">
   <div class="marquee-text">
-    Vous organisez un événement (Mariage, Concert, Conférence) ? TrouveMoi vous accompagne ! Vendez vos tickets en ligne, profitez de la vérification des tickets et gérez vos invitations en toute simplicité. <a href="/contact" style="color:#1e1b0b; text-decoration:underline; font-weight:900;">Contactez-nous</a> dès maintenant pour organiser votre événement. 
+    ${marqueeText}
   </div>
 </div>
 
@@ -212,9 +227,12 @@ ${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_da
   </div>
 </div>
 
+<a href="/direct" style="display:flex; align-items:center; justify-content:center; gap:10px; max-width:800px; margin:24px auto 0; padding:16px; background:#0f172a; color:#ffffff; border-radius:16px; text-decoration:none; font-weight:800;"><span style="width:12px; height:12px; border-radius:50%; background:#ef4444; display:inline-block; animation:tmPulse 1.4s infinite;"></span><span id="direct-radar">● Demandes en direct</span></a>
+<style>@keyframes tmPulse{0%{box-shadow:0 0 0 0 rgba(239,68,68,.7)}70%{box-shadow:0 0 0 10px rgba(239,68,68,0)}100%{box-shadow:0 0 0 0 rgba(239,68,68,0)}}</style>
+<script>(function(){function u(){fetch('/api/direct/feed?count=1',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){var e=document.getElementById('direct-radar');if(e)e.textContent=d.count+' demande'+(d.count>1?'s':'')+' en direct';}).catch(function(){});}u();setInterval(u,60000);})();</script>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; max-width: 800px; margin: 36px auto;">
-  <a href="/devenir-professionnel" style="background: white; color: #1e3a8a; padding: 22px; border-radius: 18px; text-decoration: none; text-align: center; font-weight: 700; border: 1px solid #dbeafe; box-shadow: 0 8px 20px -10px rgba(30,64,175,0.25);">👤 Devenir professionnel<br><span style="font-size:12px; color:#64748b; font-weight:500;">Gagnez en visibilité</span></a>
-  <a href="/emplois" style="background: white; color: #047857; padding: 22px; border-radius: 18px; text-decoration: none; text-align: center; font-weight: 700; border: 1px solid #a7f3d0; box-shadow: 0 8px 20px -10px rgba(16,185,129,0.3);">💼 Offres d'emploi<br><span style="font-size:12px; color:#64748b; font-weight:500;">Trouvez votre prochain poste</span></a>
+  <a href="/devenir-professionnel" style="background: #1e3a8a; color: #ffffff; padding: 22px; border-radius: 18px; text-decoration: none; text-align: center; font-weight: 700; border: 1px solid #1e3a8a; box-shadow: 0 8px 20px -10px rgba(30,64,175,0.25);">👤 Devenir professionnel<br><span style="font-size:12px; color:#e0e7ff; font-weight:500;">Gagnez en visibilité</span></a>
+  <a href="/emplois" style="background: #047857; color: #ffffff; padding: 22px; border-radius: 18px; text-decoration: none; text-align: center; font-weight: 700; border: 1px solid #047857; box-shadow: 0 8px 20px -10px rgba(16,185,129,0.3);">💼 Offres d'emploi<br><span style="font-size:12px; color:#d1fae5; font-weight:500;">Trouvez votre prochain poste</span></a>
 </div>
 
         <div class="alert alert-animated" style="text-align: center;"><strong>⚠️ ATTENTION :</strong> Ne payez jamais un professionnel avant de l'avoir rencontré.</div>
@@ -280,7 +298,9 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         const countResult = await pool.query(`SELECT COUNT(*) FROM professional_applications p ${whereClause}`, values);
         totalPros = parseInt(countResult.rows[0].count); totalPages = Math.ceil(totalPros / limit);
 
-        let orderBy = "p.created_at DESC";
+        // Ordre aléatoire propre à chaque visiteur, stable le temps d'une heure pour que la pagination reste cohérente
+        const shuffleSeed = crypto.createHash("md5").update(String(visitorId) + ":" + Math.floor(Date.now() / 3600000)).digest("hex");
+        let orderBy = `md5(p.id::text || '${shuffleSeed}')`;
         if (sort === "rating") orderBy = "avg_rating DESC, reviews_count DESC, p.created_at DESC";
         else if (sort === "distance" && hasCoords) orderBy = `(6371 * acos(LEAST(1, cos(radians(${lat})) * cos(radians(p.latitude)) * cos(radians(p.longitude) - radians(${lng})) + sin(radians(${lat})) * sin(radians(p.latitude))))) ASC NULLS LAST`;
 
@@ -288,7 +308,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         const query = `SELECT p.id, p.full_name, p.company_name, p.phone, p.phone_public, p.city, p.profession, p.service_description, p.latitude, p.longitude, p.kyc_verified, EXISTS(SELECT 1 FROM promotions pr WHERE pr.pro_id = p.id AND pr.status = 'active' AND pr.end_date > NOW()) AS has_promo, (SELECT COUNT(*) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') AS reviews_count, (SELECT COALESCE(AVG(rating), 0) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') AS avg_rating, EXISTS(SELECT 1 FROM client_favorites cf WHERE cf.pro_id = p.id AND cf.visitor_id = $${queryValues.length - 2}) AS is_favorite FROM professional_applications p ${whereClause} ORDER BY ${orderBy} LIMIT $${queryValues.length - 1} OFFSET $${queryValues.length}`;
         result = await pool.query(query, queryValues);
         
-        let agenceQuery = `SELECT a.id, a.name, a.address, p.company_name AS parent_name FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.status = 'approved'`;
+        let agenceQuery = `SELECT a.id, a.name, a.address, p.company_name AS parent_name FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.status = 'approved' AND (a.closed_at IS NULL OR a.closed_visible_until > NOW())`;
         let agenceValues = [];
         if (profession) agenceQuery += addTextFilter(profession, ["a.name", "p.profession", "p.company_name"], agenceValues);
         if (city) { agenceValues.push(`%${city}%`); agenceQuery += ` AND a.address ILIKE $${agenceValues.length}`; }
@@ -309,8 +329,9 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     </div>
     <div class="pro-meta" style="color:#2563eb;">${escapeHtml(person.profession)}</div>
     <div class="pro-meta">📍 ${escapeHtml(person.city)}</div>
+    ${hasCoords && person.latitude != null && person.longitude != null ? `<div style="display:inline-block; margin:4px 0; background:#dbeafe; color:#1e3a8a; font-weight:700; font-size:12px; padding:3px 10px; border-radius:999px;">📏 à ${formatDistanceKm(lat, lng, Number(person.latitude), Number(person.longitude))}</div>` : ""}
     <div class="pro-actions" style="margin-top:10px;">
-      <a href="/pro/${person.id}" class="button" style="grid-column: span 2; background:#f3f4f6; color:#374151;">Voir le profil</a>
+      <a href="/pro/${person.id}" class="button" style="grid-column: span 2; background:#1e3a8a; color:#ffffff;">Voir le profil</a>
     </div>
   </article>
 `).join("")}</div>`;
@@ -366,7 +387,9 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       const displayName = getDisplayName(person);
 
       // ✅ 1 seule requête pour les agences (au lieu de 2)
-      const agenciesList = (await pool.query(`SELECT * FROM agencies WHERE parent_pro_id = $1 AND status = 'approved'`, [person.id])).rows;
+      const agenciesList = (await pool.query(`SELECT * FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND (closed_at IS NULL OR closed_visible_until > NOW())`, [person.id])).rows;
+      const activeAgencyPromos = agenciesList.length ? (await pool.query(`SELECT agency_id, all_agencies FROM promotions WHERE pro_id = $1 AND status = 'active' AND end_date > NOW()`, [person.id])).rows : [];
+      const agencyHasPromo = (agId) => activeAgencyPromos.some(pr => pr.all_agencies || pr.agency_id === agId);
 
       // ✅ Profils similaires : ORDER BY created_at (plus léger que RANDOM)
       const similarResult = await pool.query(`SELECT p.id, p.full_name, p.company_name, p.city, p.profession, (SELECT COALESCE(AVG(rating), 0) FROM reviews r WHERE r.pro_id = p.id AND r.status = 'approved') as avg_rating FROM professional_applications p WHERE p.status = 'approved' AND (p.subscription_status IS NULL OR p.subscription_status = 'active') AND (p.subscription_expires_at IS NULL OR p.subscription_expires_at > NOW()) AND p.id != $1 AND (p.city = $2 OR p.profession = $3) ORDER BY p.created_at DESC LIMIT 3`, [id, person.city, person.profession]);
@@ -383,8 +406,12 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       const whatsappNumber = /^\d{8,10}$/.test(rawWa) ? "229" + rawWa : null;
 
       const isOnLeave = person.unavailable_until && new Date(person.unavailable_until) > new Date();
-      const isOpen = person.type_lieu === 'fixe' && isProOpenNow(person.horaires_json);
-      const openStatusBadge = isOpen ? `<div style="margin-bottom: 16px;"><span class="badge" style="background:#d1fae5; color:#065f46; font-size: 14px; padding: 8px 16px;">🟢 Ouvert actuellement</span></div>` : "";
+      const isOpen = isProOpenNow(person.horaires_json);
+      const openStatusBadge = person.horaires_json
+        ? (isOpen
+          ? `<div style="margin-bottom: 16px;"><span class="badge" style="background:#047857; color:#fff; font-size: 15px; font-weight:700; padding: 8px 18px;">🟢 Ouvert</span></div>`
+          : `<div style="margin-bottom: 16px;"><span class="badge" style="background:#b91c1c; color:#fff; font-size: 15px; font-weight:700; padding: 8px 18px;">🔴 Fermé</span></div>`)
+        : "";
 
       let contactButtons = "";
       if (isOnLeave) {
@@ -395,7 +422,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
           </div>
         `;
       } else {
-        contactButtons = person.phone_public && phoneClean ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px;"><a class="button" href="tel:+229${escapeHtml(phoneClean)}" onclick="fetch('/api/track/${person.id}/phone', {method:'POST', keepalive:true})" style="margin:0; background: #e0e7ff; color: #1e3a8a; font-size: 16px;">📞 Appeler</a>${whatsappNumber ? `<a class="button whatsapp" href="https://wa.me/${whatsappNumber}?text=${waInfoText(person, person.city + (person.neighborhood ? "/" + person.neighborhood : ""))}" onclick="fetch('/api/track/${person.id}/wa', {method:'POST', keepalive:true})" target="_blank" style="margin:0; font-size: 16px;">💬 WhatsApp</a>` : `<a class="button secondary" href="/contact?pro=${person.id}" style="margin:0; font-size:16px;">📩 Contacter</a>`}</div>` : `<div class="alert alert-info">Ce professionnel a choisi de ne pas afficher son numéro.</div><div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;"><a class="button" href="/contact?pro=${person.id}" style="margin:0; background: #e0e7ff; color: #1e3a8a;">📩 Contacter</a></div>`;
+        contactButtons = person.phone_public && phoneClean ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px;"><a class="button" href="tel:+229${escapeHtml(phoneClean)}" onclick="fetch('/api/track/${person.id}/phone', {method:'POST', keepalive:true})" style="margin:0; background: #1e3a8a; color: #ffffff; font-size: 16px;">📞 Appeler</a>${whatsappNumber ? `<a class="button whatsapp" href="https://wa.me/${whatsappNumber}?text=${waInfoText(person, person.city + (person.neighborhood ? "/" + person.neighborhood : ""))}" onclick="fetch('/api/track/${person.id}/wa', {method:'POST', keepalive:true})" target="_blank" style="margin:0; font-size: 16px;">💬 WhatsApp</a>` : `<a class="button" href="/contact?pro=${person.id}" style="margin:0; font-size:16px; background:#1e3a8a; color:#ffffff;">📩 Contacter</a>`}</div>` : `<div class="alert alert-info">Ce professionnel a choisi de ne pas afficher son numéro.</div><div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;"><a class="button" href="/contact?pro=${person.id}" style="margin:0; background: #1e3a8a; color: #ffffff;">📩 Contacter</a></div>`;
       }
       
       let horairesHtml = "";
@@ -410,8 +437,8 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         horairesHtml = `<div style="margin-top:12px; background:white; padding:12px; border-radius:8px;">${rows}</div>`;
       }
 
-      const galerieData = [1,2,3,4,5].map(n => ({ url: person["photo_galerie_" + n], desc: person["photo_galerie_" + n + "_desc"] })).filter(item => item.url);
-     let galerieHtml = galerieData.length > 0 ? `<div class="card"><h2>📸 Galerie Photos</h2><div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">${galerieData.map(item => `<div style="text-align:center;"><img src="${escapeHtml(opt(item.url, 300))}" data-full="${escapeHtml(item.url)}" loading="lazy" onclick="zoomImage(this.dataset.full)" onclick="zoomImage(this.dataset.full)" alt="Photo" style="width:100px; height:100px; object-fit:cover; border-radius:8px; cursor:zoom-in;">${item.desc ? `<p style="font-size:12px; margin-top:4px; max-width:100px;">${escapeHtml(item.desc)}</p>` : ""}</div>`).join("")}</div></div>` : "";
+      const galerieData = [1,2,3,4,5].map(n => ({ url: person["photo_galerie_" + n], desc: person["photo_galerie_" + n + "_desc"], name: person["photo_galerie_" + n + "_name"], price: person["photo_galerie_" + n + "_price"] })).filter(item => item.url || item.name);
+      let galerieHtml = galerieData.length > 0 ? `<div class="card"><h2>🛍️ Catalogue</h2><div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:14px;">${galerieData.map(item => `<div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; overflow:hidden; box-shadow:0 2px 8px rgba(15,23,42,.06);">${item.url ? `<img src="${escapeHtml(opt(item.url, 400))}" data-full="${escapeHtml(item.url)}" loading="lazy" onclick="zoomImage(this.dataset.full)" alt="${escapeHtml(item.name || "Produit")}" style="width:100%; height:150px; object-fit:cover; cursor:zoom-in; display:block;">` : ""}<div style="padding:12px;">${item.name ? `<div style="font-weight:700; color:#0f172a; font-size:15px;">${escapeHtml(item.name)}</div>` : ""}${item.desc ? `<p style="font-size:13px; color:#475569; margin:6px 0 0; line-height:1.4;">${escapeHtml(item.desc)}</p>` : ""}${item.price != null ? `<div style="margin-top:10px; display:inline-block; background:#1e3a8a; color:#fff; font-weight:700; font-size:14px; padding:5px 12px; border-radius:999px;">${Number(item.price).toLocaleString("fr-FR")} FCFA</div>` : ""}</div></div>`).join("")}</div></div>` : "";
         const content = `
       <div style="max-width: 800px; margin: 0 auto;">
           <div class="card" style="padding: 32px 24px; position:relative; text-align:center;">
@@ -438,6 +465,10 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
                 📤 Partager ce profil
               </button>
             </div>
+            <div style="text-align:center; margin-top:18px; padding:16px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px;">
+              <div style="font-weight:700; color:#1e3a8a; margin-bottom:8px;">📱 Scannez pour ouvrir ce profil</div>
+              <img src="/pro/${person.id}/qr.png" alt="QR code du profil" width="160" height="160" loading="lazy" style="border-radius:8px; background:#fff; padding:6px;">
+            </div>
 
             ${agenciesList.length > 0 ? `
             <div class="card" id="section-agences" style="margin-top:20px;">
@@ -445,6 +476,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
               <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
               ${agenciesList.map(ag => `
                   <a href="/agence/${ag.id}" style="display:block; background:#f8fafc; padding:16px; border-radius:12px; border:1px solid #e2e8f0; text-decoration:none; transition:all 0.2s;" onmouseover="this.style.borderColor='#3b82f6'; this.style.background='#eff6ff'" onmouseout="this.style.borderColor='#e2e8f0'; this.style.background='#f8fafc'">
+                    <div style="margin-bottom:6px;"><span style="background:${ag.kind === "metier" ? "#be185d" : "#0f766e"}; color:#fff; font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px;">${ag.kind === "metier" ? "🛠️ Métier" : "🏢 Agence"}</span>${agencyHasPromo(ag.id) ? ` <span style="background:#047857; color:#fff; font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px;">🔥 Promo</span>` : ""}</div>
                     <div style="font-weight:700; color:#1e293b; font-size:14px; margin-bottom:4px;">${escapeHtml(ag.name)}</div>
                     <div style="font-size:12px; color:#64748b; margin-bottom:8px;">📍 ${escapeHtml(ag.address)}</div>
                     <div style="font-size:12px; color:#2563eb; font-weight:600;">Voir l'agence →</div>
@@ -460,9 +492,11 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
                 if (navigator.share) {
                   navigator.share({ title: 'TrouveMoi - ' + nom, text: texte, url: lien }).catch((error) => console.log('Erreur de partage', error));
                 } else {
-                  navigator.clipboard.writeText(texte).then(() => {
-                    alert("✅ Le lien et le texte ont été copiés ! Vous pouvez les coller dans WhatsApp, Facebook, SMS, etc.");
-                  }).catch(() => { prompt("Copiez ce lien pour partager :", texte); });
+                  const u = encodeURIComponent(lien), t = encodeURIComponent(texte);
+                  const a = 'display:block; color:#fff; padding:10px; border-radius:8px; text-decoration:none; font-weight:700; margin-bottom:8px;';
+                  Swal.fire({ title: 'Partager ce profil', showConfirmButton: false, showCloseButton: true,
+                    html: '<a target="_blank" rel="noopener" href="https://wa.me/?text=' + t + '" style="' + a + 'background:#25d366;">WhatsApp</a><a target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=' + u + '" style="' + a + 'background:#1877f2;">Facebook</a><a target="_blank" rel="noopener" href="https://twitter.com/intent/tweet?text=' + t + '" style="' + a + 'background:#111827;">X</a><a target="_blank" rel="noopener" href="https://t.me/share/url?url=' + u + '&text=' + t + '" style="' + a + 'background:#229ed9;">Telegram</a><a href="sms:?body=' + t + '" style="' + a + 'background:#475569;">SMS</a><button type="button" id="copy-link-btn" style="' + a + 'background:#64748b; border:none; width:100%; cursor:pointer;">Copier le lien</button>',
+                    didOpen: () => { document.getElementById('copy-link-btn').onclick = () => navigator.clipboard.writeText(lien).then(() => Swal.fire({ icon: 'success', title: 'Lien copié', timer: 1300, showConfirmButton: false })); } });
                 }
               }
               async function handleFavorite(e, id, isFav) {
@@ -508,6 +542,9 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
           </div>
 
           ${similarHtml ? `<div style="margin-top: 24px;"><h2>Vous aimerez aussi...</h2>${similarHtml}</div>` : ""}
+          <div style="text-align:center; margin:28px 0 10px;">
+            <a href="/contact?report=${person.id}" style="display:inline-block; padding:10px 22px; border:2px solid #b91c1c; color:#b91c1c; background:#fff; border-radius:999px; font-weight:700; font-size:14px; text-decoration:none;">🚩 Signaler ce professionnel</a>
+          </div>
         </div>`;
         res.send(page(displayName, content, proConnected, { title: `${displayName} - ${person.profession}`, description: `${displayName}, ${person.profession} à ${person.city}. Consultez le profil, les avis et contactez ce professionnel vérifié sur TrouveMoi.` }));
     } catch (error) { res.status(500).send(page("Erreur", "<h2>Erreur.</h2>", null)); }
@@ -521,7 +558,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       const proConnected = await getConnectedPro(req); const id = Number(req.params.id); 
       if (!Number.isSafeInteger(id) || id < 1) return res.redirect(303, "/");
       
-      const result = await pool.query(`SELECT a.*, p.full_name, p.company_name, p.phone AS parent_phone, p.whatsapp_number AS parent_wa, p.phone_public, p.kyc_verified, p.profession FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.id = $1 AND a.status = 'approved' AND (p.subscription_status IS NULL OR p.subscription_status = 'active') AND (p.subscription_expires_at IS NULL OR p.subscription_expires_at > NOW())`, [id]);
+      const result = await pool.query(`SELECT a.*, p.full_name, p.company_name, p.phone AS parent_phone, p.whatsapp_number AS parent_wa, p.phone_public, p.kyc_verified, p.profession FROM agencies a JOIN professional_applications p ON a.parent_pro_id = p.id WHERE a.id = $1 AND a.status = 'approved' AND (a.closed_at IS NULL OR a.closed_visible_until > NOW()) AND (p.subscription_status IS NULL OR p.subscription_status = 'active') AND (p.subscription_expires_at IS NULL OR p.subscription_expires_at > NOW())`, [id]);
       if (!result.rows.length) return res.redirect(303, "/");
       const agency = result.rows[0]; const parentName = getDisplayName(agency);
 
@@ -534,7 +571,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         const cleanPhone = displayPhone.replace(/\D/g, "").replace(/^(?:00229|229)/, ""); const cleanWa = displayWa ? displayWa.replace(/\D/g, "").replace(/^(?:00229|229)/, "") : "";
         const waNumber = /^\d{8,10}$/.test(cleanWa) ? "229" + cleanWa : null;
         contactButtons = `<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px;">
-          <a class="button" href="tel:+229${escapeHtml(cleanPhone)}" onclick="fetch('/api/track-agency/${agency.id}/phone', {method:'POST', keepalive:true})" style="margin: 0; background: #e0e7ff; color: #1e3a8a;">📞 Appeler</a>
+          <a class="button" href="tel:+229${escapeHtml(cleanPhone)}" onclick="fetch('/api/track-agency/${agency.id}/phone', {method:'POST', keepalive:true})" style="margin: 0; background: #1e3a8a; color: #ffffff;">📞 Appeler</a>
           ${waNumber ? `<a class="button whatsapp" href="https://wa.me/${waNumber}?text=${waInfoText(agency, agency.address || agency.name)}" onclick="fetch('/api/track-agency/${agency.id}/wa', {method:'POST', keepalive:true})" target="_blank" style="margin: 0;">💬 WhatsApp</a>` : ""}
         </div>`;
       }
@@ -555,12 +592,22 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
         } catch(e) {}
       }
 
+      const isMetier = agency.kind === "metier";
+      let agencyCatalog = []; try { agencyCatalog = JSON.parse(agency.catalog_json || "[]") || []; } catch (e) { agencyCatalog = []; }
+      const catalogHtml = agencyCatalog.length ? `<div class="card"><h2>🛍️ Catalogue</h2><div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:14px;">${agencyCatalog.map(pr => `<div style="border:1px solid #e2e8f0; border-radius:12px; overflow:hidden; background:#fff;">${pr.photo ? `<img src="${escapeHtml(opt(pr.photo, 400))}" loading="lazy" style="width:100%; height:140px; object-fit:cover;">` : ""}<div style="padding:12px;"><div style="font-weight:800; color:#1e293b;">${escapeHtml(pr.name)}</div>${pr.desc ? `<div style="font-size:13px; color:#64748b; margin:4px 0;">${escapeHtml(pr.desc)}</div>` : ""}<span style="display:inline-block; background:#1e3a8a; color:#fff; padding:4px 10px; border-radius:999px; font-weight:800; font-size:13px;">${Number(pr.price || 0).toLocaleString("fr-FR")} FCFA</span></div></div>`).join("")}</div></div>` : "";
+      const parentRev = await pool.query(`SELECT COUNT(*) AS n, COALESCE(AVG(rating), 0) AS avg FROM reviews WHERE pro_id = $1 AND status = 'approved'`, [agency.parent_pro_id]);
+      const agencyPromos = await pool.query(`SELECT title, promo_price, old_price FROM promotions WHERE status = 'active' AND end_date > NOW() AND pro_id = $1 AND (all_agencies = TRUE OR agency_id = $2) ORDER BY end_date ASC LIMIT 3`, [agency.parent_pro_id, agency.id]);
+      const promosHtml = agencyPromos.rows.length ? `<div class="card" style="border:2px solid #10b981;"><h2 style="color:#047857;">🔥 Promotions en cours</h2>${agencyPromos.rows.map(pr => `<div style="display:flex; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid #e2e8f0;"><strong>${escapeHtml(pr.title)}</strong><span><s style="color:#ef4444;">${pr.old_price}</s> <strong style="color:#047857;">${pr.promo_price} FCFA</strong></span></div>`).join("")}</div>` : "";
+
       res.send(page(agency.name, `
         <div style="max-width: 800px; margin: 0 auto;">
           <div class="card" style="text-align:center;">
-            <span class="badge" style="background:#8b5cf6; color:white;">🏢 Agence officielle</span>
+            ${agency.profile_photo ? `<img src="${escapeHtml(opt(agency.profile_photo, 200))}" style="width:96px; height:96px; object-fit:cover; border-radius:50%; border:3px solid ${isMetier ? "#be185d" : "#0f766e"};">` : ""}
+            <div><span class="badge" style="background:${isMetier ? "#be185d" : "#0f766e"}; color:white;">${isMetier ? "🛠️ Métier" : "🏢 Agence"}${agency.profession ? " · " + escapeHtml(agency.profession) : ""}</span></div>
             <h1 style="margin-top:10px;">${escapeHtml(agency.name)} ${renderKycBadge(agency, "lg")}</h1>
-            <div style="color: #2563eb; font-weight: bold;">Réseau : ${escapeHtml(parentName)}</div>
+            <div style="color:#334155; font-weight:700;">Exploité par <a href="/pro/${agency.parent_pro_id}" style="color:#1e3a8a;">${escapeHtml(parentName)}</a></div>
+            ${agency.description ? `<p style="color:#475569; margin:12px 0 0; white-space:pre-line;">${escapeHtml(agency.description)}</p>` : ""}
+            <div style="margin-top:10px; font-size:14px; color:#64748b;">${Number(parentRev.rows[0].n) > 0 ? renderStars(Number(parentRev.rows[0].avg)) + ` (${parentRev.rows[0].n} avis sur ${escapeHtml(parentName)}) · <a href="/pro/${agency.parent_pro_id}#avis">Voir les avis</a>` : "<strong style=\"color:#1f2937;\">Pas encore d'avis</strong>"}</div>
             
             ${isAgencyOnLeave ? `
               <div class="alert alert-warning" style="margin-top:20px; border:2px dashed #f59e0b; text-align:center;">
@@ -578,6 +625,8 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       ${contactButtons}
     </div>
 
+    ${promosHtml}
+    ${catalogHtml}
     ${[1,2,3].filter(n => agency["photo_" + n]).length ? `<div class="card"><h2>📸 Photos de l'agence</h2><div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center;">${[1,2,3].filter(n => agency["photo_" + n]).map(n => `<div style="text-align:center;"><img src="${escapeHtml(opt(agency["photo_" + n], 300))}" data-full="${escapeHtml(agency["photo_" + n])}" loading="lazy" onclick="zoomImage(this.dataset.full)" alt="Photo agence" style="width:110px; height:110px; object-fit:cover; border-radius:8px; cursor:zoom-in;">${agency["photo_" + n + "_desc"] ? `<p style="font-size:12px; margin-top:4px; max-width:110px;">${escapeHtml(agency["photo_" + n + "_desc"])}</p>` : ""}</div>`).join("")}</div></div>` : ""}
 
     <div style="text-align:center; margin-top:24px;">
@@ -804,7 +853,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     const proConnected = await getConnectedPro(req);
     const article = (await pool.query(`SELECT * FROM blog_posts WHERE slug = $1 AND published = true`, [req.params.slug])).rows[0];
     if (!article) return res.redirect(303, "/blog");
-    res.send(page(article.title, `<article class="card" style="max-width:800px; margin:40px auto;"><h1 style="font-size:28px;">${escapeHtml(article.title)}</h1><p class="muted" style="font-size:13px; margin-bottom:20px;">Publié le ${new Date(article.created_at).toLocaleDateString("fr-FR")}</p><div style="line-height:1.8; color:#374151;">${escapeHtml(article.content).replace(/\n/g, "<br>")}</div><p style="margin-top:30px;"><a href="/blog" style="color:#2563eb;">← Retour au blog</a></p></article>`, proConnected));
+    res.send(page(article.title, `<article class="card" style="max-width:800px; margin:40px auto;"><h1 style="font-size:28px;">${escapeHtml(article.title)}</h1><p class="muted" style="font-size:13px; margin-bottom:20px;">Publié le ${new Date(article.created_at).toLocaleDateString("fr-FR")}</p><div style="line-height:1.8; color:#374151;">${renderBlogContent(article.content)}</div><p style="margin-top:30px;"><a href="/blog" style="color:#2563eb;">← Retour au blog</a></p></article>`, proConnected));
   });
 
   // ==========================================
@@ -939,16 +988,20 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
             <h2 style="text-align:center; font-size:22px; margin-bottom:20px;">✨ Créer un compte</h2>
             <form action="/mon-compte/enregistrer" method="POST">
               <label class="fancy-label">Nom complet</label>
-              <input name="full_name" required maxlength="150" placeholder="Ex: Jean Dupont" class="fancy-input">
+              <input name="full_name" required maxlength="150" placeholder="toto" class="fancy-input">
               
               <label class="fancy-label">Téléphone</label>
               <input name="phone" type="tel" required pattern="01[0-9]{8}" placeholder="01XXXXXXXX" class="fancy-input">
 
+              <label class="fancy-label">Adresse e-mail (facultatif)</label>
+              <input name="email" type="email" maxlength="254" placeholder="nom@exemple.com" class="fancy-input">
+
               <div id="tm-captcha" style="margin-bottom:10px;"></div>
               <script src="/captcha.js"></script>
-              <label class="fancy-label">Vérification du numéro *</label>
+              <p style="font-size:12px; color:#3b82f6; margin:0 0 8px;">Un code de vérification vous sera envoyé par WhatsApp, e-mail ou SMS.</p>
+              <label class="fancy-label">Code de vérification *</label>
               <div style="display:flex; gap:10px; margin-bottom:14px;">
-                <input name="otp_code" placeholder="Code SMS" required class="fancy-input" style="margin-bottom:0;">
+                <input name="otp_code" placeholder="Code reçu" required class="fancy-input" style="margin-bottom:0;">
                 <button type="button" onclick="demanderCode()" style="margin-bottom:0; padding: 12px; white-space: nowrap; background: #3b82f6; color: white; border: none; border-radius: 12px; cursor: pointer; font-weight:bold;">Recevoir</button>
               </div>
 
@@ -998,11 +1051,11 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
               const res = await fetch('/api/send-otp', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ phone: phoneInput.value, recaptcha: captcha })
+                body: JSON.stringify({ phone: phoneInput.value, email: (document.querySelector('#box-register input[name="email"]') || {}).value || "", recaptcha: captcha })
               });
               const data = await res.json();
               if (data.ok) {
-             showSuccess("Code envoyé !", "Vérifiez vos SMS.");
+             showSuccess("Code envoyé !", "Consultez vos messages (WhatsApp, e-mail ou SMS).");
                 btn.innerText = "Renvoyer";
               } else {
                 alert(data.error || "Erreur d'envoi.");
@@ -1029,6 +1082,8 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     const phone = cleanBeninPhone(req.body.phone);
     const password = String(req.body.password || "");
     const passwordConfirm = String(req.body.password_confirm || "");
+    const emailRaw = String(req.body.email || "").trim().slice(0, 254).toLowerCase();
+    const clientEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailRaw) ? emailRaw : null;
 
     if (!fullName || !phone || password.length < 6) return res.redirect(303, "/mon-compte");
     if (password !== passwordConfirm) return res.status(400).send(page("Erreur", "<h2>Les mots de passe ne correspondent pas.</h2><a href='/mon-compte'>Retour</a>", null));
@@ -1036,7 +1091,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     try {
       const codeValide = await verifyOTP(phone, otpCode);
       if (!codeValide) {
-        return res.status(400).send(page("Erreur", "<h2>Code SMS invalide ou expiré.</h2><a href='/mon-compte'>Retour</a>", null));
+        return res.status(400).send(page("Erreur", "<h2>Code de vérification invalide ou expiré.</h2><a href='/mon-compte'>Retour</a>", null));
       }
       const passwordHash = await bcrypt.hash(password, 12);
 
@@ -1044,7 +1099,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       if (existing.rows.length) return res.status(400).send(page("Erreur", "<h2>Ce numéro a déjà un compte.</h2><a href='/mon-compte'>Se connecter</a>", null));
 
       const code = await getOrCreateClientCode(visitorId);
-      await pool.query(`UPDATE client_codes SET full_name = $1, phone = $2, password_hash = $3 WHERE visitor_id = $4`, [fullName, phone, passwordHash, visitorId]);
+      await pool.query(`UPDATE client_codes SET full_name = $1, phone = $2, password_hash = $3, email = $5 WHERE visitor_id = $4`, [fullName, phone, passwordHash, visitorId, clientEmail]);
       res.redirect(303, "/mon-compte");
     } catch (error) { res.redirect(303, "/mon-compte"); }
   });
@@ -1058,6 +1113,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 
     try {
       const result = await pool.query(`SELECT id, visitor_id, password_hash FROM client_codes WHERE phone = $1`, [phone]);
+      if (!result.rows.length) { await req.app.locals.logFailedLogin("client", phone, req); }
       if (!result.rows.length) return res.status(404).send(page("Erreur", "<h2>Numéro ou mot de passe incorrect.</h2><a href='/mon-compte'>Retour</a>", null));
       
       const client = result.rows[0];
@@ -1065,6 +1121,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 
       const match = await bcrypt.compare(password, client.password_hash);
       
+      if (!match) await req.app.locals.logFailedLogin("client", phone, req);
       if (!match) return res.status(401).send(page("Erreur", "<h2>Numéro ou mot de passe incorrect.</h2><a href='/mon-compte'>Retour</a>", null));
 
       if (client.visitor_id !== visitorId) {
@@ -1208,11 +1265,74 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 
   // ==========================================
   // 8. PAGE DE PAIEMENT (Kkiapay)
+  router.get("/paiement/verifier", async (req, res) => {
+    const trackingCode = String(req.query.tracking || "").trim();
+    const transactionId = String(req.query.transaction_id || "").trim();
+    const proConnected = await getConnectedPro(req);
+
+    if (!trackingCode || !transactionId) return res.redirect(303, "/");
+
+    try {
+   const verification = await verifyPayment(req.query.provider || "kkiapay", transactionId);      
+      if (verification.success) {
+        const dossier = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
+        if (dossier.rows.length) {
+          const settled = await settlePayment({
+          dossierId: dossier.rows[0].id,
+             transactionId: transactionId,
+             amount: verification.amount,
+             method: 'kkiapay',
+             source: 'redirect'
+           });
+           if (!settled.ok) {
+         return res.send(page("Erreur", `<section class="card" style="text-align:center;"><h1>⚠️ Paiement non utilisable</h1><p>Cette transaction a déjà été utilisée. Si vous avez été débité, contactez-nous.</p><a href="/contact" class="button">Contact</a></section>`, proConnected));
+           }
+           return res.send(page("Succès", `
+             <section class="card" style="text-align:center; max-width: 600px; margin: 40px auto;">
+               <h1 style="color:#10b981; margin-bottom:10px;">🎉 Paiement réussi !</h1>
+               <p style="font-size:16px; color:#374151; margin-bottom:24px;">Votre dossier est maintenant en cours d'examen par notre équipe.</p>
+               
+               <div style="background:#f8fafc; border:1px dashed #cbd5e0; padding:20px; border-radius:12px; margin-bottom:24px;">
+                 <p style="font-size:14px; color:#64748b; margin-bottom:10px;">Votre numéro de suivi (à conserver précieusement) :</p>
+                 <div style="font-size:28px; font-weight:900; font-family:monospace; color:#1e3a8a; letter-spacing:2px;" id="tracking-code">${escapeHtml(trackingCode)}</div>
+                 <button type="button" onclick="navigator.clipboard.writeText('${escapeHtml(trackingCode)}').then(() => alert('✅ Code copié !'))" style="margin-top:12px; padding:8px 16px; font-size:13px; background:#e2e8f0; color:#1e293b; border:none; border-radius:6px; cursor:pointer;">📋 Copier</button>
+               </div>
+               
+               <div style="display:flex; flex-direction:column; gap:12px;">
+                 <a href="/suivi" class="button" style="background:#2563eb; width:100%; padding:14px; font-size:16px;">🔍 Suivre mon dossier maintenant</a>
+                 <a href="/" class="button secondary" style="width:100%;">Retour à l'accueil</a>
+               </div>
+             </section>
+           `, proConnected));
+        }
+      }
+      res.send(page("Erreur", `<section class="card" style="text-align:center;"><h1>❌ Paiement non confirmé</h1><p>Si vous avez été débité, contactez-nous.</p><a href="/contact" class="button">Contact</a></section>`, proConnected));
+    } catch (e) {
+      res.redirect(303, "/");
+    }
+  });
+
+  async function getOrCreateClientCode(visitorId) {
+    if (!visitorId) return null;
+    let result = await pool.query(`SELECT code FROM client_codes WHERE visitor_id = $1`, [visitorId]);
+    if (result.rows.length) return result.rows[0].code;
+    
+    const newCode = crypto.randomBytes(4).toString("hex").toUpperCase();
+    await pool.query(`INSERT INTO client_codes (visitor_id, code) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [visitorId, newCode]);
+    return newCode;
+  }
+
+  router.get("/paiement/:trackingCode/statut", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const r = await pool.query(`SELECT payment_status FROM professional_applications WHERE tracking_code = $1`, [String(req.params.trackingCode || "").trim()]);
+    res.json({ paid: !!(r.rows.length && r.rows[0].payment_status === 'paid') });
+  });
+
   router.get("/paiement/:trackingCode", async (req, res) => {
   const proConnected = await getConnectedPro(req);
   const trackingCode = String(req.params.trackingCode || "").trim();
   
-  const result = await pool.query(`SELECT id, full_name, payment_status FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
+  const result = await pool.query(`SELECT id, full_name, payment_status, npi, phone, city, profession FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
   if (!result.rows.length) return res.redirect(303, "/");
   
   const dossier = result.rows[0];
@@ -1232,6 +1352,13 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
   </div>
       <h1>💳 Finalisez votre inscription</h1>
       <p>Bonjour <strong>${escapeHtml(dossier.full_name)}</strong>,</p>
+      <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:12px; padding:14px; margin:14px 0; text-align:left; font-size:14px;">
+        <div style="font-weight:bold; margin-bottom:6px; color:#334155;">📋 Informations déjà enregistrées</div>
+        <div>Métier : <strong>${escapeHtml(dossier.profession || '')}</strong></div>
+        <div>Ville : <strong>${escapeHtml(dossier.city || '')}</strong></div>
+        <div>Téléphone : <strong>${escapeHtml(String(dossier.phone || '').replace(/^(.{2}).*(.{2})$/, '$1••••••$2'))}</strong></div>
+        <div>NPI : <strong>${escapeHtml(String(dossier.npi || '').replace(/.(?=.{3})/g, '•'))}</strong></div>
+      </div>
       <p style="margin-bottom: 20px;">Frais d'inscription : <strong>1500 FCFA</strong>.</p>
       
       <div id="etape-pay-1">
@@ -1248,7 +1375,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       <div id="etape-pay-2-saspay" style="display:none; background:#f8fafc; padding:20px; border-radius:12px; border:1px solid #e2e8f0; text-align:left; margin-top:15px;">
         <div style="margin-bottom:15px;">
           <label style="display:block; font-weight:bold; margin-bottom:5px;">Numéro Mobile Money :</label>
-          <input type="tel" id="pay-phone" placeholder="Ex: 0196579102" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
+          <input type="tel" id="pay-phone" placeholder="01XXXXXXXX" style="width:100%; padding:12px; border-radius:8px; border:1px solid #ccc;">
         </div>
         
         <label style="display:block; font-weight:bold; margin-bottom:10px; text-align:center;">Réseau :</label>
@@ -1318,10 +1445,11 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
       icon: 'info',
       title: 'Demande envoyée !',
       text: '📱 Une demande de paiement a été envoyée sur votre téléphone. Veuillez entrer votre code secret Mobile Money pour valider.',
-      confirmButtonText: 'J'ai compris',
+      confirmButtonText: "J'ai compris",
       confirmButtonColor: '#10b981'
     });
     btn.innerText = "⏳ En attente..."; 
+    attendrePaiementInscription(0);
   } else {
     Swal.fire({
       icon: 'error',
@@ -1344,6 +1472,25 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 }
       }
 
+      async function attendrePaiementInscription(n) {
+        if (n > 40) {
+          Swal.fire({ icon: 'warning', title: 'Paiement non confirmé', text: "Nous n'avons pas reçu la confirmation du paiement. Si vous avez été débité, votre inscription sera validée automatiquement. Vous pouvez reprendre à tout moment avec votre code de suivi.", confirmButtonColor: '#f59e0b' });
+          var b = document.getElementById('btn-payer-inscription'); if (b) { b.disabled = false; b.innerText = "💳 Payer 1500 FCFA"; }
+          return;
+        }
+        try {
+          var r = await fetch('/paiement/${trackingCode}/statut'); var d = await r.json();
+          if (d.paid) {
+            Swal.fire({ icon: 'success', title: 'Paiement réussi !', text: 'Votre inscription est enregistrée et en cours de validation.', confirmButtonColor: '#10b981', allowOutsideClick: false }).then(function () { location.href = '/suivi'; });
+            return;
+          }
+        } catch (e) {}
+        setTimeout(function () { attendrePaiementInscription(n + 1); }, 4000);
+      }
+      addFailedListener(function () {
+        Swal.fire({ icon: 'error', title: 'Paiement échoué', text: "Le paiement n'a pas abouti. Vous pouvez réessayer avec votre code de suivi ${trackingCode}.", confirmButtonColor: '#ef4444' });
+      });
+
       function payerAvecKkiapay() {
         openKkiapayWidget({ amount: 1500, api_key: "${process.env.KKIAPAY_PUBLIC_KEY}", sandbox: ${process.env.KKIAPAY_SANDBOX === "true"}, callback: "${APP_URL}/paiement/verifier?tracking=${trackingCode}", data: "${trackingCode}" });
       }
@@ -1353,63 +1500,6 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     </script>
   `, proConnected));
 });
-  router.get("/paiement/verifier", async (req, res) => {
-    const trackingCode = String(req.query.tracking || "").trim();
-    const transactionId = String(req.query.transaction_id || "").trim();
-    const proConnected = await getConnectedPro(req);
-
-    if (!trackingCode || !transactionId) return res.redirect(303, "/");
-
-    try {
-   const verification = await verifyPayment(req.query.provider || "kkiapay", transactionId);      
-      if (verification.success) {
-        const dossier = await pool.query(`SELECT id FROM professional_applications WHERE tracking_code = $1`, [trackingCode]);
-        if (dossier.rows.length) {
-          const settled = await settlePayment({
-          dossierId: dossier.rows[0].id,
-             transactionId: transactionId,
-             amount: verification.amount,
-             method: 'kkiapay',
-             source: 'redirect'
-           });
-           if (!settled.ok) {
-         return res.send(page("Erreur", `<section class="card" style="text-align:center;"><h1>⚠️ Paiement non utilisable</h1><p>Cette transaction a déjà été utilisée. Si vous avez été débité, contactez-nous.</p><a href="/contact" class="button">Contact</a></section>`, proConnected));
-           }
-           return res.send(page("Succès", `
-             <section class="card" style="text-align:center; max-width: 600px; margin: 40px auto;">
-               <h1 style="color:#10b981; margin-bottom:10px;">🎉 Paiement réussi !</h1>
-               <p style="font-size:16px; color:#374151; margin-bottom:24px;">Votre dossier est maintenant en cours d'examen par notre équipe.</p>
-               
-               <div style="background:#f8fafc; border:1px dashed #cbd5e0; padding:20px; border-radius:12px; margin-bottom:24px;">
-                 <p style="font-size:14px; color:#64748b; margin-bottom:10px;">Votre numéro de suivi (à conserver précieusement) :</p>
-                 <div style="font-size:28px; font-weight:900; font-family:monospace; color:#1e3a8a; letter-spacing:2px;" id="tracking-code">${escapeHtml(trackingCode)}</div>
-                 <button type="button" onclick="navigator.clipboard.writeText('${escapeHtml(trackingCode)}').then(() => alert('✅ Code copié !'))" style="margin-top:12px; padding:8px 16px; font-size:13px; background:#e2e8f0; color:#1e293b; border:none; border-radius:6px; cursor:pointer;">📋 Copier</button>
-               </div>
-               
-               <div style="display:flex; flex-direction:column; gap:12px;">
-                 <a href="/suivi" class="button" style="background:#2563eb; width:100%; padding:14px; font-size:16px;">🔍 Suivre mon dossier maintenant</a>
-                 <a href="/" class="button secondary" style="width:100%;">Retour à l'accueil</a>
-               </div>
-             </section>
-           `, proConnected));
-        }
-      }
-      res.send(page("Erreur", `<section class="card" style="text-align:center;"><h1>❌ Paiement non confirmé</h1><p>Si vous avez été débité, contactez-nous.</p><a href="/contact" class="button">Contact</a></section>`, proConnected));
-    } catch (e) {
-      res.redirect(303, "/");
-    }
-  });
-
-  async function getOrCreateClientCode(visitorId) {
-    if (!visitorId) return null;
-    let result = await pool.query(`SELECT code FROM client_codes WHERE visitor_id = $1`, [visitorId]);
-    if (result.rows.length) return result.rows[0].code;
-    
-    const newCode = crypto.randomBytes(4).toString("hex").toUpperCase();
-    await pool.query(`INSERT INTO client_codes (visitor_id, code) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [visitorId, newCode]);
-    return newCode;
-  }
-
   router.get("/mon-compte/reinitialiser", async (req, res) => {
     const proConnected = await getConnectedPro(req);
     res.send(page("Mot de passe oublié", `
@@ -1426,7 +1516,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
           <div id="tm-captcha" style="margin-bottom:10px;"></div>
           <script src="/captcha.js"></script>
           <div style="display:flex; gap:10px; margin-bottom:14px;">
-            <input name="otp_code" placeholder="Code reçu par SMS" required class="fancy-input" style="margin-bottom:0;">
+            <input name="otp_code" placeholder="Code de vérification" required class="fancy-input" style="margin-bottom:0;">
             <button type="button" onclick="demanderCodeReset()" style="margin-bottom:0; padding: 12px; white-space: nowrap; background: #3b82f6; color: white; border: none; border-radius: 12px; cursor: pointer; font-weight:bold;">Recevoir</button>
           </div>
 
@@ -1487,7 +1577,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     try {
       const isCodeValid = await verifyOTP(phone, otpCode);
       if (!isCodeValid) {
-        return res.status(400).send(page("Erreur", "<h2>Code SMS invalide ou expiré.</h2><a href='/mon-compte/reinitialiser'>Réessayer</a>", null));
+        return res.status(400).send(page("Erreur", "<h2>Code de vérification invalide ou expiré.</h2><a href='/mon-compte/reinitialiser'>Réessayer</a>", null));
       }
 
       const result = await pool.query(`SELECT id FROM client_codes WHERE phone = $1`, [phone]);
@@ -1533,7 +1623,7 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
     const person = proResult.rows[0];
     const displayName = person.company_name?.trim() || person.full_name;
 
-    const agenciesResult = await pool.query(`SELECT * FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' ORDER BY created_at DESC`, [id]);
+    const agenciesResult = await pool.query(`SELECT * FROM agencies WHERE parent_pro_id = $1 AND status = 'approved' AND (closed_at IS NULL OR closed_visible_until > NOW()) ORDER BY created_at DESC`, [id]);
 
     const agencesHtml = agenciesResult.rows.map(ag => `
       <a href="/agence/${ag.id}" style="display:block; background:white; padding:20px; border-radius:16px; border:1px solid #e2e8f0; text-decoration:none; transition:all 0.2s; margin-bottom:16px;" onmouseover="this.style.borderColor='#3b82f6'; this.style.boxShadow='0 4px 12px rgba(59,130,246,0.1)'" onmouseout="this.style.borderColor='#e2e8f0'; this.style.boxShadow='none'">
@@ -1573,17 +1663,69 @@ if (neighborhood) { values.push(`%${fold(neighborhood)}%`); whereClause += ` AND
 // ==========================================
 // PAGE PUBLIQUE DES PROMOTIONS
 // ==========================================
+// QR code du profil public (image PNG) : pointe directement vers /pro/:id
+router.get("/pro/:id/qr.png", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(404).end();
+  try {
+    const ok = await pool.query(`SELECT 1 FROM professional_applications WHERE id = $1 AND status = 'approved'`, [id]);
+    if (!ok.rows.length) return res.status(404).end();
+    const png = await QRCode.toBuffer(`${APP_URL}/pro/${id}`, { width: 600, margin: 2, errorCorrectionLevel: 'M' });
+    res.set({ "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" });
+    if (req.query.download) res.set("Content-Disposition", `attachment; filename="trouvemoi-pro-${id}.png"`);
+    res.send(png);
+  } catch (e) { res.status(500).end(); }
+});
+
+router.post("/api/promotions/:id/like", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) return res.status(400).json({ ok: false });
+  const vid = getOrCreateVisitorId(req, res);
+  if (!(await takeRateLimit("promo-like:" + vid, 60, 10 * 60 * 1000))) return res.status(429).json({ ok: false });
+  const exists = await pool.query(`SELECT 1 FROM promotions WHERE id = $1 AND status = 'active'`, [id]);
+  if (!exists.rows.length) return res.status(404).json({ ok: false });
+  const del = await pool.query(`DELETE FROM promotion_likes WHERE promo_id = $1 AND visitor_id = $2`, [id, vid]);
+  if (!del.rowCount) await pool.query(`INSERT INTO promotion_likes (promo_id, visitor_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [id, vid]);
+  const c = await pool.query(`SELECT COUNT(*) AS n FROM promotion_likes WHERE promo_id = $1`, [id]);
+  res.json({ ok: true, liked: !del.rowCount, count: Number(c.rows[0].n) });
+});
+
+router.get("/api/promotions/:id/comments", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) return res.status(400).json({ ok: false });
+  const r = await pool.query(`SELECT author_name, body FROM promotion_comments WHERE promo_id = $1 ORDER BY id DESC LIMIT 50`, [id]);
+  res.json({ ok: true, comments: r.rows.reverse() });
+});
+
+router.post("/api/promotions/:id/comments", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) return res.status(400).json({ ok: false });
+  const vid = getOrCreateVisitorId(req, res);
+  if (!(await takeRateLimit("promo-comment:" + vid, 10, 60 * 60 * 1000))) return res.status(429).json({ ok: false, error: "Trop de commentaires, réessayez plus tard." });
+  const name = String(req.body.name || "").trim().slice(0, 60);
+  const body = String(req.body.body || "").trim().slice(0, 500);
+  if (!name || !body) return res.status(400).json({ ok: false, error: "Prénom et commentaire requis." });
+  const exists = await pool.query(`SELECT 1 FROM promotions WHERE id = $1 AND status = 'active'`, [id]);
+  if (!exists.rows.length) return res.status(404).json({ ok: false, error: "Promotion introuvable." });
+  await pool.query(`INSERT INTO promotion_comments (promo_id, visitor_id, author_name, body) VALUES ($1, $2, $3, $4)`, [id, vid, name, body]);
+  res.json({ ok: true });
+});
+
 router.get("/promotions", async (req, res) => {
   const proConnected = await getConnectedPro(req);
+  const promoVisitorId = getOrCreateVisitorId(req, res);
   
   // On récupère uniquement les promos actives qui ne sont pas encore expirées
   const promos = await pool.query(`
-    SELECT pr.*, pa.full_name, pa.company_name, pa.city, pa.profession 
+    SELECT pr.*, pa.full_name, pa.company_name, pa.city, pa.profession,
+      (SELECT COUNT(*) FROM promotion_likes l WHERE l.promo_id = pr.id) AS likes_count,
+      EXISTS(SELECT 1 FROM promotion_likes l WHERE l.promo_id = pr.id AND l.visitor_id = $1) AS liked,
+      (SELECT COUNT(*) FROM promotion_comments c WHERE c.promo_id = pr.id) AS comments_count
     FROM promotions pr 
     JOIN professional_applications pa ON pr.pro_id = pa.id 
     WHERE pr.status = 'active' AND pr.end_date > NOW() 
     ORDER BY pr.end_date ASC
-  `);
+  `, [promoVisitorId]);
 
   let cards = promos.rows.map(p => {
   const name = p.company_name || p.full_name;
@@ -1593,7 +1735,7 @@ router.get("/promotions", async (req, res) => {
   const discount = Math.round(((p.old_price - p.promo_price) / p.old_price) * 100);
 
   return `
-    <article class="pro-card" style="border:2px solid #10b981; position:relative; padding-top:20px;">
+    <article class="pro-card promo-item" id="promo-${p.id}" data-search="${escapeHtml(fold([p.title, p.description, name, p.city, p.profession].join(' ')))}" style="border:2px solid #10b981; position:relative; padding-top:20px;">
       <div style="position:absolute; top:-12px; left:50%; transform:translateX(-50%); background:#ef4444; color:white; padding:5px 15px; border-radius:20px; font-size:12px; font-weight:bold; white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.2);">
         ⏳ ${daysLeft} jour(s) restant(s)
       </div>
@@ -1619,6 +1761,17 @@ router.get("/promotions", async (req, res) => {
       </div>
       
       <a href="/pro/${p.pro_id}" class="button success" style="margin-top:15px; width:100%;">Voir le profil du pro</a>
+
+      <div style="display:flex; justify-content:space-between; font-size:13px; color:#64748b; margin-top:14px; padding:0 4px;">
+        <span>👍 <span id="likes-${p.id}">${Number(p.likes_count)}</span></span>
+        <span><span id="ccount-${p.id}">${Number(p.comments_count)}</span> commentaire(s)</span>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; border-top:1px solid #e2e8f0; margin-top:8px; padding-top:8px;">
+        <button type="button" id="likebtn-${p.id}" onclick="togglePromoLike(${p.id})" style="background:${p.liked ? '#e7f0ff' : 'transparent'}; color:${p.liked ? '#1d4ed8' : '#475569'}; border:none; padding:10px 4px; border-radius:8px; font-weight:700; font-size:14px; cursor:pointer;">👍 J'aime</button>
+        <button type="button" onclick="togglePromoComments(${p.id})" style="background:transparent; color:#475569; border:none; padding:10px 4px; border-radius:8px; font-weight:700; font-size:14px; cursor:pointer;">💬 Commenter</button>
+        <button type="button" onclick="sharePromo(${p.id}, ${JSON.stringify(p.title).replace(/</g, '\\u003c').replace(/"/g, '&quot;')})" style="background:transparent; color:#475569; border:none; padding:10px 4px; border-radius:8px; font-weight:700; font-size:14px; cursor:pointer;">↪️ Partager</button>
+      </div>
+      <div id="comments-${p.id}" style="display:none; margin-top:10px;"></div>
     </article>
   `;
 }).join("");
@@ -1629,6 +1782,7 @@ router.get("/promotions", async (req, res) => {
       <p style="color:#64748b; font-size:16px;">Profitez des promotions exclusives de nos professionnels.</p>
     </div>
     
+    ${promos.rows.length > 6 ? `<div style="max-width:480px; margin:0 auto 20px;"><input type="search" id="promo-search" placeholder="🔍 Rechercher une promotion, un pro, une ville…" oninput="filterPromos(this.value)" style="width:100%; padding:12px 16px; border:1px solid #cbd5e1; border-radius:999px; box-sizing:border-box;"></div>` : ""}
     <div class="pros-grid">
       ${cards || `
         <div class="card" style="text-align:center; padding:50px 20px; grid-column: 1 / -1;">
@@ -1639,6 +1793,64 @@ router.get("/promotions", async (req, res) => {
         </div>
       `}
     </div>
+    <script>
+      function foldTxt(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+      function filterPromos(q) {
+        q = foldTxt(q).trim();
+        document.querySelectorAll('.promo-item').forEach(function (el) { el.style.display = !q || el.getAttribute('data-search').indexOf(q) !== -1 ? '' : 'none'; });
+      }
+      function togglePromoLike(id) {
+        fetch('/api/promotions/' + id + '/like', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+          if (!d.ok) return;
+          document.getElementById('likes-' + id).textContent = d.count;
+          var b = document.getElementById('likebtn-' + id);
+          b.style.background = d.liked ? '#e7f0ff' : 'transparent'; b.style.color = d.liked ? '#1d4ed8' : '#475569';
+        });
+      }
+      function renderComments(id, list) {
+        var box = document.getElementById('comments-' + id);
+        box.querySelectorAll('.cmt').forEach(function (n) { n.remove(); });
+        var anchor = box.querySelector('form');
+        list.forEach(function (c) {
+          var d = document.createElement('div'); d.className = 'cmt';
+          d.style.cssText = 'background:#f1f5f9; border-radius:12px; padding:8px 12px; margin-bottom:6px; font-size:13px;';
+          var n = document.createElement('strong'); n.textContent = c.author_name; d.appendChild(n);
+          d.appendChild(document.createElement('br'));
+          d.appendChild(document.createTextNode(c.body));
+          box.insertBefore(d, anchor);
+        });
+        document.getElementById('ccount-' + id).textContent = list.length;
+      }
+      function togglePromoComments(id) {
+        var box = document.getElementById('comments-' + id);
+        if (box.style.display === 'block') { box.style.display = 'none'; return; }
+        box.style.display = 'block';
+        if (!box.querySelector('form')) {
+          var f = document.createElement('form');
+          f.style.cssText = 'display:grid; gap:6px; margin-top:8px;';
+          f.innerHTML = '<input name="name" maxlength="60" placeholder="Votre prénom" required style="padding:9px; border:1px solid #cbd5e1; border-radius:8px;"><textarea name="body" maxlength="500" rows="2" placeholder="Écrire un commentaire…" required style="padding:9px; border:1px solid #cbd5e1; border-radius:8px;"></textarea><button type="submit" style="background:#1e3a8a; color:#fff; border:none; padding:10px; border-radius:8px; font-weight:700; cursor:pointer;">Publier</button>';
+          f.onsubmit = function (e) {
+            e.preventDefault();
+            fetch('/api/promotions/' + id + '/comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name.value, body: f.body.value }) })
+              .then(function (r) { return r.json(); }).then(function (d) {
+                if (d.ok) { f.body.value = ''; loadComments(id); } else { Swal.fire({ icon: 'error', title: 'Commentaire non publié', text: d.error || 'Réessayez.', confirmButtonColor: '#ef4444' }); }
+              });
+          };
+          box.appendChild(f);
+        }
+        loadComments(id);
+      }
+      function loadComments(id) {
+        fetch('/api/promotions/' + id + '/comments').then(function (r) { return r.json(); }).then(function (d) { if (d.ok) renderComments(id, d.comments); });
+      }
+      function sharePromo(id, title) {
+        var url = location.origin + '/promotions#promo-' + id;
+        if (navigator.share) { navigator.share({ title: title, text: 'Découvrez cette promotion sur TrouveMoi', url: url }).catch(function () {}); return; }
+        var u = encodeURIComponent(url), t = encodeURIComponent(title);
+        Swal.fire({ title: 'Partager', showConfirmButton: false, showCloseButton: true,
+          html: '<div style="display:grid; gap:8px;"><a href="https://wa.me/?text=' + t + '%20' + u + '" target="_blank" rel="noopener" style="background:#25d366; color:#fff; padding:10px; border-radius:8px; text-decoration:none; font-weight:700;">WhatsApp</a><a href="https://www.facebook.com/sharer/sharer.php?u=' + u + '" target="_blank" rel="noopener" style="background:#1877f2; color:#fff; padding:10px; border-radius:8px; text-decoration:none; font-weight:700;">Facebook</a><a href="https://twitter.com/intent/tweet?text=' + t + '&url=' + u + '" target="_blank" rel="noopener" style="background:#111827; color:#fff; padding:10px; border-radius:8px; text-decoration:none; font-weight:700;">X</a><a href="https://t.me/share/url?url=' + u + '&text=' + t + '" target="_blank" rel="noopener" style="background:#229ed9; color:#fff; padding:10px; border-radius:8px; text-decoration:none; font-weight:700;">Telegram</a><button type="button" onclick="navigator.clipboard.writeText(\'' + url + '\'); Swal.fire({icon:\'success\', title:\'Lien copié\', timer:1200, showConfirmButton:false});" style="background:#64748b; color:#fff; padding:10px; border:none; border-radius:8px; font-weight:700; cursor:pointer;">Copier le lien</button></div>' });
+      }
+    </script>
   `, proConnected));
 });
   // ==========================================
@@ -1682,12 +1894,12 @@ router.get("/faq", async (req, res) => {
       ${faqItem("Pourquoi mon profil n'apparaît plus dans les recherches ?", "Si votre profil n'est plus visible, c'est que votre abonnement a expiré. Connectez-vous à votre Espace Pro et cliquez sur <strong>Payer mon abonnement</strong> pour le réactiver immédiatement.")}
       ${faqItem("Qu'est-ce que la vérification KYC ?", "C'est la vérification de votre identité (NPI, photo visage, pièce d'identité). Elle est obligatoire pour rassurer les clients. Les pros vérifiés reçoivent un badge bleu ✔️ et plus de clients.")}
       ${faqItem("Comment lancer une promotion ?", "Dans votre Espace Pro, cliquez sur le bandeau orange <strong>Créer une promo</strong>. Choisissez la durée (3j = 2000F, 7j = 3000F, 15j = 5000F, 30j = 8000F), ajoutez vos photos et votre prix barré. Vous apparaîtrez sur la page d'accueil !")}
-      ${faqItem("Comment fonctionne le parrainage ?", "Dans votre Espace Pro, copiez votre lien de parrainage. Gagnez <strong>100 FCFA</strong> par professionnel qui s'inscrit et paie avec votre lien. Retrait possible par Mobile Money (minimum 1 000 FCFA, délai 24h).")}
+      ${faqItem("Comment fonctionne le parrainage ?", "Dans votre Espace Pro, copiez votre lien de parrainage. Gagnez <strong>100 FCFA</strong> par professionnel qui s'inscrit et paie avec votre lien. Votre bonus est ajouté à votre solde de parrainage et sert à régler automatiquement vos abonnements, promotions et agences.")}
 
       <!-- SECTION PAIEMENTS & SÉCURITÉ -->
       <h2 style="color:#f59e0b; font-size:22px; margin: 35px 0 15px 0; border-bottom: 2px solid #f59e0b; padding-bottom: 8px;">💳 Paiements & Sécurité</h2>
       ${faqItem("Quels sont les moyens de paiement acceptés ?", "Nous acceptons les paiements Mobile Money (<strong>MTN, Moov, Celtiis</strong>) via SasPay, ainsi que les cartes bancaires via Kkiapay.")}
-      ${faqItem("J'ai payé mais mon profil n'est pas activé, que faire ?", "Si vous avez validé le code secret sur votre téléphone, patientez 5 minutes et actualisez la page. Si le problème persiste, contactez notre support avec votre numéro de transaction.")}
+      ${faqItem("J'ai payé mais mon profil n'est pas activé, que faire ?", "L'activation est automatique dès que le paiement est confirmé, ce qui peut prendre quelques minutes. Patientez, puis actualisez la page. Si le problème persiste, contactez notre support en indiquant votre numéro de suivi et la référence de la transaction.")}
       ${faqItem("Mes données sont-elles protégées ?", "Oui. TrouveMoi (ADK Services) respecte la loi sur la protection des données (APDP). Vos documents KYC sont chiffrés et ne sont jamais partagés aux clients.")}
 
       <div style="text-align:center; margin-top:40px; padding:25px; background:#f8fafc; border-radius:16px; border:1px solid #e2e8f0;">

@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcrypt'); 
 const cloudinary = require('cloudinary').v2; 
 
-module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, adminMenu, verifySessionToken, readCookie, clearSessionCookie, createSessionToken, setSessionCookie, safeEqual, ADMIN_PASSWORD, verifyTotp, ADMIN_TOTP_SECRET, SESSION_COOKIE, SESSION_DURATION, logAdminAction, takeRateLimit, clearRateLimit, generateUniqueProCode, deleteFromCloudinary, sendSMS) {
+module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeHtml, adminMenu, verifySessionToken, readCookie, clearSessionCookie, createSessionToken, setSessionCookie, safeEqual, ADMIN_PASSWORD, verifyTotp, ADMIN_TOTP_SECRET, SESSION_COOKIE, SESSION_DURATION, logAdminAction, takeRateLimit, clearRateLimit, generateUniqueProCode, deleteFromCloudinary, sendSMS, upload, uploadToCloudinary) {
   const router = express.Router();
 
   // ✅ Middleware pour restreindre l'accès au Super Admin uniquement
@@ -51,6 +51,8 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       { href: "/admin/messages", label: "📩 Messages", badge: msgsCount }, 
       { href: "/admin/abonnements", label: "💳 Abonnements", badge: 0 },
       { href: "/admin/blog", label: "📝 Blog", badge: 0 },
+      { href: "/admin/trafic", label: "🌍 Trafic", badge: 0 },
+      { href: "/admin/demandes-a-moderer", label: "🔴 Demandes en direct", badge: 0 },
       { href: "/admin/logs", label: "🗂️ Journal", badge: 0 },
       { href: "/admin/qrcode", label: "📱 QR Code", badge: 0 },
       { href: "/admin/scanner", label: "📷 Scanner", badge: 0 },
@@ -66,6 +68,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       links.push({ href: "/admin/exports", label: "📊 Exports CSV", badge: 0 });
       links.push({ href: "/admin/retraits", label: "💸 Retraits", badge: withdrawalsCount });
       links.push({ href: "/admin/dons", label: "❤️ Dons", badge: 0 });
+      links.push({ href: "/admin/prestataires", label: "🪪 Prestataires", badge: 0 });
       links.push({ href: "/admin/admins", label: "👑 Gestion Admins", badge: 0 });
       links.push({ href: "/admin/parametres", label: "⚙️ Paramètres", badge: 0 });
     }
@@ -95,7 +98,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
         <form action="/admin/login" method="POST">
           
           <label>Adresse Email</label>
-          <input type="email" name="email" required placeholder="admin@trouvemoi.bj" style="text-align:center; font-size:16px; margin-bottom:15px;">
+          <input type="email" name="email" required placeholder="contact@trouvemoi.bj" style="text-align:center; font-size:16px; margin-bottom:15px;">
 
           <label>Mot de passe</label>
           <div style="position:relative; margin-bottom:15px;">
@@ -114,6 +117,42 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
     `, null));
   });
 
+  async function openAdminSession(res, user) {
+    const expiresAt = Date.now() + SESSION_DURATION;
+    const jti = crypto.randomBytes(16).toString("hex");
+    const session = { jti, expiresAt, csrf: crypto.randomBytes(32).toString("hex"), adminId: user.id, role: user.role, email: user.email };
+    await pool.query(`INSERT INTO admin_sessions (jti, expires_at) VALUES ($1, to_timestamp($2 / 1000.0))`, [jti, expiresAt]);
+    setSessionCookie(res, createSessionToken(session));
+  }
+
+  router.post("/login-code", async (req, res) => {
+    const ipKey = `admin_code:ip:${req.ip || 'unknown'}`;
+    if (!(await takeRateLimit(ipKey, 10, 15 * 60 * 1000))) return res.status(429).send(page("Trop de tentatives", "<section class='card' style='text-align:center;'><h1>⏳ Trop de tentatives</h1><p>Patientez 15 minutes.</p></section>", null));
+    const challenge = String(req.body.challenge || "");
+    const code = String(req.body.code || "").trim();
+    const fail = (msg) => res.status(401).send(page("Refusé", `<section class='card' style='max-width:420px; margin:60px auto; text-align:center;'><h2>${msg}</h2><a href='/admin'>Recommencer la connexion</a></section>`, null));
+    try {
+      if (!/^[a-f0-9]{48}$/.test(challenge) || !/^\d{6}$/.test(code)) return fail("Code invalide.");
+      const r = await pool.query(`SELECT c.*, u.email, u.role, u.id AS uid FROM admin_login_codes c JOIN admin_users u ON u.id = c.admin_id WHERE c.id = $1 AND c.expires_at > NOW() AND u.is_active = true`, [challenge]);
+      if (!r.rows.length) return fail("Code expiré ou invalide.");
+      const row = r.rows[0];
+      if (row.attempts >= 5) { await pool.query(`DELETE FROM admin_login_codes WHERE id = $1`, [challenge]); return fail("Trop d'essais. Recommencez la connexion."); }
+      const given = crypto.createHash("sha256").update(code).digest("hex");
+      if (!safeEqual(given, row.code_hash)) {
+        await pool.query(`UPDATE admin_login_codes SET attempts = attempts + 1 WHERE id = $1`, [challenge]);
+        await req.app.locals.logFailedLogin("admin", row.email + " (code e-mail)", req);
+        return fail("Code incorrect.");
+      }
+      await pool.query(`DELETE FROM admin_login_codes WHERE id = $1`, [challenge]);
+      await pool.query(`UPDATE admin_users SET last_login = NOW() WHERE id = $1`, [row.uid]);
+      await openAdminSession(res, { id: row.uid, role: row.role, email: row.email });
+      res.redirect(303, "/admin/dashboard");
+    } catch (e) {
+      console.error(e);
+      res.status(500).send(page("Erreur", "<h2>Erreur de connexion.</h2>", null));
+    }
+  });
+
   router.post("/login", async (req, res) => {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
@@ -128,28 +167,44 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
 
     try {
       const userResult = await pool.query(`SELECT * FROM admin_users WHERE email = $1 AND is_active = true`, [email]);
-      if (!userResult.rows.length) return res.status(401).send(page("Refuse", "<h2>Identifiants incorrects.</h2><a href='/admin'>Retour</a>", null));
+      if (!userResult.rows.length) { await req.app.locals.logFailedLogin("admin", email, req); return res.status(401).send(page("Refuse", "<h2>Identifiants incorrects.</h2><a href='/admin'>Retour</a>", null)); }
       
       const user = userResult.rows[0];
       const match = await bcrypt.compare(password, user.password_hash);
-      if (!match) return res.status(401).send(page("Refuse", "<h2>Identifiants incorrects.</h2><a href='/admin'>Retour</a>", null));
+      if (!match) { await req.app.locals.logFailedLogin("admin", email, req); return res.status(401).send(page("Refuse", "<h2>Identifiants incorrects.</h2><a href='/admin'>Retour</a>", null)); }
 
       if (user.role === 'super_admin') {
         if (!verifyTotp(ADMIN_TOTP_SECRET, totpCode)) {
+          await req.app.locals.logFailedLogin("admin", email + " (TOTP)", req);
           return res.status(401).send(page("Refuse", "<h2>Code TOTP invalide ou manquant.</h2><a href='/admin'>Retour</a>", null));
         }
       }
 
-      await pool.query(`UPDATE admin_users SET last_login = NOW() WHERE id = $1`, [user.id]);
-      await clearRateLimit(ipKey); 
+      // Modérateurs : un code est envoyé par e-mail personnel avant l'ouverture de session.
+      if (user.role !== 'super_admin') {
+        const sendEmail = req.app.locals.sendEmail;
+        const target = user.personal_email || user.email;
+        const code = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+        const challengeId = crypto.randomBytes(24).toString("hex");
+        await pool.query(`DELETE FROM admin_login_codes WHERE admin_id = $1 OR expires_at < NOW()`, [user.id]);
+        await pool.query(`INSERT INTO admin_login_codes (id, admin_id, code_hash, expires_at) VALUES ($1, $2, $3, NOW() + INTERVAL '10 minutes')`,
+          [challengeId, user.id, crypto.createHash("sha256").update(code).digest("hex")]);
+        let sent = false;
+        try {
+          const r = sendEmail ? await sendEmail(target, "Code de connexion administrateur TrouveMoi", `<div style="font-family:system-ui,sans-serif; max-width:480px; margin:auto; padding:24px; border:1px solid #e5e7eb; border-radius:12px;"><h2 style="color:#1e3a8a;">Connexion à l'espace administrateur</h2><p>Une connexion vient d'être demandée avec votre compte. Votre code de vérification est :</p><p style="font-size:34px; font-weight:900; letter-spacing:8px; color:#1e3a8a; text-align:center;">${code}</p><p style="color:#6b7280; font-size:13px;">Ce code expire dans 10 minutes. Si vous n'êtes pas à l'origine de cette connexion, ignorez ce message et prévenez le super administrateur.</p></div>`) : null;
+          sent = !!(r && r.success);
+        } catch (e) { sent = false; }
+        if (!sent) {
+          await pool.query(`DELETE FROM admin_login_codes WHERE id = $1`, [challengeId]);
+          return res.status(503).send(page("Indisponible", "<section class='card' style='max-width:440px; margin:60px auto; text-align:center;'><h2>❌ Code non envoyé</h2><p>L'e-mail de vérification n'a pas pu être envoyé. Réessayez dans quelques minutes ou contactez le super administrateur.</p><a href='/admin'>Retour</a></section>", null));
+        }
+        const masked = String(target).replace(/^(.{2}).*(@.*)$/, "$1***$2");
+        return res.send(page("Vérification", `<section class="card" style="max-width:420px; margin:60px auto; text-align:center;"><h1>📧 Vérifiez votre e-mail</h1><p>Un code à 6 chiffres vient d'être envoyé à <strong>${escapeHtml(masked)}</strong>.</p><form action="/admin/login-code" method="POST"><input type="hidden" name="challenge" value="${challengeId}"><input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus style="text-align:center; font-size:26px; letter-spacing:8px; padding:12px;"><button style="width:100%; margin-top:14px; padding:14px; font-size:16px;">Valider et me connecter</button></form></section>`, null));
+      }
 
-      const expiresAt = Date.now() + SESSION_DURATION;
-      const jti = crypto.randomBytes(16).toString("hex");
-      const session = { jti, expiresAt, csrf: crypto.randomBytes(32).toString("hex"), adminId: user.id, role: user.role, email: user.email };
-      
-      await pool.query(`INSERT INTO admin_sessions (jti, expires_at) VALUES ($1, to_timestamp($2 / 1000.0))`, [jti, expiresAt]);
-      setSessionCookie(res, createSessionToken(session));
-      
+      await pool.query(`UPDATE admin_users SET last_login = NOW() WHERE id = $1`, [user.id]);
+      await clearRateLimit(ipKey);
+      await openAdminSession(res, user);
       res.redirect(303, "/admin/dashboard");
     } catch (e) {
       console.error(e);
@@ -258,6 +313,9 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
             <label>Adresse Email</label>
             <input type="email" name="email" required placeholder="employe@trouvemoi.bj">
             
+            <label>E-mail personnel (reçoit le code de connexion)</label>
+            <input type="email" name="personal_email" required placeholder="prenom.nom@gmail.com">
+
             <label>Mot de passe provisoire</label>
             <input type="password" name="password" required minlength="8" placeholder="Min. 8 caractères">
             
@@ -288,15 +346,16 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
   router.post("/admins/nouveau", requireAdmin, requireSuperAdmin, verifyCsrf, async (req, res) => {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
+    const personalEmail = String(req.body.personal_email || "").trim().toLowerCase();
 
-    if (!email || password.length < 8) return res.redirect(303, "/admin/admins");
+    if (!email || password.length < 8 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(personalEmail)) return res.redirect(303, "/admin/admins");
 
     try {
       const existing = await pool.query(`SELECT id FROM admin_users WHERE email = $1`, [email]);
       if (existing.rows.length) return res.status(400).send(page("Erreur", "<h2>Cet email est déjà utilisé.</h2><a href='/admin/admins'>Retour</a>", null));
 
       const hash = await bcrypt.hash(password, 12);
-      await pool.query(`INSERT INTO admin_users (email, password_hash, role) VALUES ($1, $2, 'moderator')`, [email, hash]);
+      await pool.query(`INSERT INTO admin_users (email, password_hash, role, personal_email) VALUES ($1, $2, 'moderator', $3)`, [email, hash, personalEmail]);
       await logAdminAction("admin_created", "admin", null, `[Par: ${req.adminSession.email}] Nouveau modérateur : ${email}`);
       
       res.redirect(303, "/admin/admins");
@@ -427,6 +486,26 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
   // ==========================================
   // GESTION DES CANDIDATURES
   // ==========================================
+  function searchBar(q, action) {
+    return `<form action="${action}" method="GET" style="display:flex; gap:8px; margin:16px 0; flex-wrap:wrap;"><input type="search" name="q" value="${escapeHtml(q || "")}" placeholder="🔎 ID personnel (ex. P000123, A000045), nom, entreprise ou téléphone" style="flex:1; min-width:240px; margin:0; padding:12px 14px; border:2px solid #1e3a8a; border-radius:10px;"><button style="margin:0; padding:12px 22px; background:#1e3a8a; color:#fff; border:none; border-radius:10px; font-weight:700;">Rechercher</button>${q ? `<a href="${action}" style="align-self:center; color:#475569;">Effacer</a>` : ""}</form>`;
+  }
+
+  router.get("/recherche", requireAdmin, async (req, res) => {
+    const csrf = getCsrf(req);
+    const q = String(req.query.q || "").trim().slice(0, 80);
+    let body = "";
+    if (q) {
+      const like = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+      const pros = (await pool.query(`SELECT id, personal_code, full_name, company_name, phone, city, profession, status, subscription_status, subscription_expires_at FROM professional_applications WHERE personal_code ILIKE $1 OR full_name ILIKE $1 OR company_name ILIKE $1 OR phone ILIKE $1 ORDER BY created_at DESC LIMIT 30`, [like])).rows;
+      const ags = (await pool.query(`SELECT a.id, a.personal_code, a.name, a.city, a.kind, a.status, a.parent_pro_id, p.full_name AS owner FROM agencies a LEFT JOIN professional_applications p ON p.id = a.parent_pro_id WHERE a.personal_code ILIKE $1 OR a.name ILIKE $1 ORDER BY a.id DESC LIMIT 30`, [like])).rows;
+      const cell = "padding:10px; border-bottom:1px solid #e5e7eb;";
+      const proRows = pros.map(p => `<tr><td style="${cell} font-weight:800; color:#1e3a8a;">${escapeHtml(p.personal_code || "—")}</td><td style="${cell}">${escapeHtml(p.company_name || p.full_name)}<br><span style="font-size:12px; color:#64748b;">${escapeHtml(p.full_name)} · ${escapeHtml(p.phone || "")}</span></td><td style="${cell}">${escapeHtml(p.profession || "")}<br><span style="font-size:12px; color:#64748b;">${escapeHtml(p.city || "")}</span></td><td style="${cell}">${escapeHtml(p.status)} / ${escapeHtml(p.subscription_status || "—")}</td><td style="${cell}"><a href="/admin/candidatures?q=${encodeURIComponent(p.personal_code || p.full_name)}">Candidature</a> · <a href="/admin/abonnements/pro/${p.id}">Abonnement</a></td></tr>`).join("");
+      const agRows = ags.map(a => `<tr><td style="${cell} font-weight:800; color:#0f766e;">${escapeHtml(a.personal_code || "—")}</td><td style="${cell}">${escapeHtml(a.name)}<br><span style="font-size:12px; color:#64748b;">${a.kind === "metier" ? "Métier" : "Agence"} · ${escapeHtml(a.city || "")}</span></td><td style="${cell}">Pro : ${escapeHtml(a.owner || "—")}</td><td style="${cell}">${escapeHtml(a.status || "")}</td><td style="${cell}"><a href="/admin/abonnements/pro/${a.parent_pro_id}">Abonnement du pro</a> · <a href="/admin/agences">Agences</a></td></tr>`).join("");
+      body = `<h2 style="font-size:18px;">Professionnels (${pros.length})</h2><table style="width:100%; border-collapse:collapse; background:#fff;">${proRows || `<tr><td style="padding:14px;">Aucun professionnel.</td></tr>`}</table><h2 style="font-size:18px; margin-top:24px;">Agences et métiers (${ags.length})</h2><table style="width:100%; border-collapse:collapse; background:#fff;">${agRows || `<tr><td style="padding:14px;">Aucune agence.</td></tr>`}</table>`;
+    }
+    res.send(page("Recherche", `<h1>Recherche par ID personnel</h1>${await customAdminMenu("/admin/candidatures", csrf, req.adminSession.role)}${searchBar(q, "/admin/recherche")}${body}`, null));
+  });
+
   router.get("/candidatures", requireAdmin, async (req, res) => {
     const csrf = getCsrf(req);
     const showArchived = req.query.archives === "1";
@@ -435,6 +514,12 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
     let whereClause = showArchived 
       ? `WHERE p.status IN ('rejected', 'suspended')` 
       : `WHERE p.status IN ('pending', 'under_review', 'approved')`;
+    const q = String(req.query.q || "").trim().slice(0, 80);
+    const qParams = [];
+    if (q) {
+      qParams.push(`%${q.replace(/[%_\\]/g, "\\$&")}%`);
+      whereClause = `WHERE (p.personal_code ILIKE $1 OR p.full_name ILIKE $1 OR p.company_name ILIKE $1 OR p.phone ILIKE $1 OR p.id IN (SELECT parent_pro_id FROM agencies WHERE personal_code ILIKE $1 OR name ILIKE $1))`;
+    }
 
     const result = await pool.query(`
       SELECT p.*, pr.category AS profession_category, 
@@ -446,7 +531,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       LEFT JOIN admin_users a_process ON p.processed_by = a_process.id
       ${whereClause}
       ORDER BY CASE WHEN p.status = 'pending' THEN 0 ELSE 1 END, p.created_at DESC
-    `);
+    `, qParams);
     
     const apps = result.rows.map(c => {
       let statusColor = "#f59e0b", statusLabel = "En attente";
@@ -559,7 +644,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
           <summary style="padding:12px 15px; display:flex; align-items:center; gap:12px; cursor:pointer; list-style:none; outline:none;">
             ${c.photo_profil_url ? `<img src="/admin/kyc/${c.id}/photo_profil_url" style="width:40px; height:40px; object-fit:cover; border-radius:50%; border:2px solid #e2e8f0;">` : `<div style="width:40px; height:40px; background:#f1f5f9; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:16px;">👤</div>`}
             <div style="flex:1; min-width:0;">
-              <div style="font-size:15px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(c.full_name)}</div>
+              <div style="font-size:15px; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(c.full_name)}${c.personal_code ? ` <span style="font-size:11px; background:#e0e7ff; color:#1e3a8a; padding:2px 8px; border-radius:999px; font-weight:800;">${escapeHtml(c.personal_code)}</span>` : ""}</div>
               <div style="font-size:12px; color:#64748b;">${escapeHtml(c.profession)} • ${escapeHtml(c.city)}</div>
               ${c.processed_email ? `<div style="font-size:11px; color:#059669; font-weight:bold; margin-top:2px;">✅ Traité par : ${escapeHtml(c.processed_email)}</div>` : ""}
               ${c.assigned_email && !c.processed_email ? `<div style="font-size:11px; color:#d97706; font-weight:bold; margin-top:2px;">⏳ En cours par : ${escapeHtml(c.assigned_email)}</div>` : ""}
@@ -611,6 +696,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
       </div>
       
       ${await customAdminMenu("/admin/candidatures", csrf, req.adminSession.role)}
+      ${searchBar(q, "/admin/candidatures")}
       
       <style>
         details summary::-webkit-details-marker { display: none; }
@@ -650,6 +736,7 @@ module.exports = function(pool, page, requireAdmin, verifyCsrf, getCsrf, escapeH
         
         if (isReactivation) {
         await pool.query(`UPDATE professional_applications SET status = 'approved', processed_by = $1, assigned_to = NULL, assigned_at = NULL,
+  approved_at = COALESCE(approved_at, NOW()),
   subscription_expires_at = CASE WHEN suspended_at IS NOT NULL AND subscription_status = 'active' AND subscription_expires_at IS NOT NULL THEN subscription_expires_at + (NOW() - suspended_at) ELSE subscription_expires_at END,
   suspended_at = NULL WHERE id = $2`, [adminId, id]);
         } else {
@@ -674,6 +761,9 @@ if (status === "rejected") {
     try { await sendSMS(rp.rows[0].phone, `Bonjour ${rp.rows[0].full_name}, votre dossier TrouveMoi n'a pas été validé. Motif : ${String(reason || "non précisé").slice(0, 200)}. Corrigez-le sur trouvemoi.bj/suivi avec votre code de suivi.`); } catch (e) { console.error("Erreur SMS rejet:", e); }
   }
 }
+      }
+      if (["approved", "rejected", "suspended"].includes(status)) {
+        await pool.query(`INSERT INTO kyc_decisions (pro_id, admin_id, decision, reason) VALUES ($1, $2, $3, $4)`, [id, adminId, status, reason ? String(reason).slice(0, 500) : null]);
       }
       await logAdminAction(`status_${status}`, "pro", id, `[Par: ${adminEmail}] ${reason || ''}`);
       res.redirect(303, "/admin/candidatures");
@@ -703,7 +793,7 @@ if (status === "rejected") {
       res.redirect(303, "/admin/candidatures");
     } catch (e) {
       console.error("❌ ERREUR CRITIQUE REGENERATION CODE:", e.message);
-      res.status(500).send("Erreur: " + e.message);
+      res.status(500).send("Erreur interne.");
     }
   });
   // ==========================================
@@ -1205,7 +1295,10 @@ router.get("/signalisations", requireAdmin, async (req, res) => {
 
   router.post("/emplois/:id/statut", requireAdmin, verifyCsrf, async (req, res) => {
   const id = Number(req.params.id);
-  await pool.query(`UPDATE job_offers SET status = $1 WHERE id = $2`, [req.body.status, id]);
+  const newStatus = String(req.body.status);
+  if (!["approved", "rejected", "closed", "pending"].includes(newStatus) || !Number.isSafeInteger(id)) return res.redirect(303, "/admin/emplois");
+  // À la validation, la durée de visibilité démarre à la date d'approbation
+  await pool.query(`UPDATE job_offers SET status = $1, expires_at = CASE WHEN $1 = 'approved' THEN NOW() + INTERVAL '15 days' ELSE expires_at END WHERE id = $2`, [newStatus, id]);
   await logAdminAction(`job_${String(req.body.status).slice(0, 20)}`, "job", id, `[Par: ${req.adminSession.email}]`);
   res.redirect(303, "/admin/emplois");
 });
@@ -1307,6 +1400,7 @@ const rows = filteredRows.map(p => {
     res.send(page("Abonnements", `
       <h1 style="text-align:center; margin-bottom:20px;">💳 Gestion des Abonnements</h1>
       ${await customAdminMenu("/admin/abonnements", csrf, req.adminSession.role)}
+      ${searchBar("", "/admin/recherche")}
       
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:20px;">
   <a href="/admin/abonnements" class="button ${filtre === '' ? '' : 'secondary'}" style="margin:0; padding:8px 14px; font-size:13px;">Tous</a>
@@ -1486,7 +1580,53 @@ router.get("/abonnements/export", requireAdmin, requireSuperAdmin, async (req, r
 
   router.get("/blog/nouveau", requireAdmin, (req, res) => {
     const csrf = getCsrf(req);
-    res.send(page("Nouvel article", `<section class="card" style="max-width:700px; margin:0 auto;"><h1>Nouvel article</h1><form action="/admin/blog/nouveau" method="POST"><input type="hidden" name="csrfToken" value="${csrf}"><label>Titre</label><input name="title" required><label>Contenu</label><textarea name="content" required rows="10"></textarea><button type="submit">Publier</button></form></section>`, null));
+    const tb = "background:#1e3a8a; color:#fff; border:none; padding:8px 14px; border-radius:8px; font-weight:700; cursor:pointer; margin:0 6px 6px 0;";
+    res.send(page("Nouvel article", `<section class="card" style="max-width:760px; margin:0 auto;"><h1>Nouvel article</h1>
+      <form action="/admin/blog/nouveau" method="POST"><input type="hidden" name="csrfToken" value="${csrf}">
+        <label>Titre</label><input name="title" required maxlength="200">
+        <label>Contenu</label>
+        <div>
+          <button type="button" style="${tb}" onclick="blogWrap('# ', '', 'Titre de la section')">H1 Titre</button>
+          <button type="button" style="${tb}" onclick="blogWrap('## ', '', 'Sous-titre')">H2 Sous-titre</button>
+          <button type="button" style="${tb}" onclick="blogWrap('**', '**', 'texte en gras')"><b>G</b> Gras</button>
+          <button type="button" style="${tb} background:#047857;" onclick="document.getElementById('blog-img').click()">📷 Ajouter une photo</button>
+          <input type="file" id="blog-img" accept="image/jpeg,image/png,image/webp" style="display:none;">
+        </div>
+        <textarea name="content" id="blog-content" required rows="16" style="font-family:inherit;"></textarea>
+        <p style="font-size:13px; color:#64748b;">Astuce : <code># Titre</code> et <code>## Sous-titre</code> s'affichent en gras, <code>**texte**</code> met le texte en gras, et une photo s'insère sur sa propre ligne. Laissez une ligne vide entre les blocs.</p>
+        <button type="submit">Publier</button>
+      </form>
+      <script>
+        var csrfBlog = ${JSON.stringify(csrf)};
+        function blogWrap(before, after, placeholder) {
+          var t = document.getElementById('blog-content'), s = t.selectionStart, e = t.selectionEnd;
+          var sel = t.value.substring(s, e) || placeholder;
+          var prefix = (before.charAt(0) === '#' && s > 0 && t.value.charAt(s - 1) !== '\\n') ? '\\n\\n' : '';
+          t.value = t.value.substring(0, s) + prefix + before + sel + after + t.value.substring(e);
+          t.focus();
+        }
+        document.getElementById('blog-img').addEventListener('change', function () {
+          var f = this.files[0]; if (!f) return;
+          var fd = new FormData(); fd.append('csrfToken', csrfBlog); fd.append('image', f);
+          fetch('/admin/blog/image', { method: 'POST', body: fd }).then(function (r) { return r.json(); }).then(function (d) {
+            if (!d.ok) { Swal.fire({ icon: 'error', title: 'Photo non ajoutée', text: d.error || 'Réessayez.' }); return; }
+            var cap = prompt('Légende de la photo (facultatif) :', '') || '';
+            var t = document.getElementById('blog-content');
+            var pos = t.selectionStart;
+            t.value = t.value.substring(0, pos) + '\\n\\n![' + cap.replace(/[\\]\\[\\n]/g, ' ') + '](' + d.url + ')\\n\\n' + t.value.substring(pos);
+            Swal.fire({ icon: 'success', title: 'Photo ajoutée', timer: 1200, showConfirmButton: false });
+          }).catch(function () { Swal.fire({ icon: 'error', title: 'Erreur réseau' }); });
+          this.value = '';
+        });
+      </script></section>`, null));
+  });
+
+  router.post("/blog/image", requireAdmin, upload.single("image"), verifyCsrf, async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ ok: false, error: "Aucune image reçue." });
+      const up = await uploadToCloudinary(req.file.buffer, "trouvemoi/blog", `blog_${Date.now()}`);
+      res.json({ ok: true, url: up.secure_url });
+    } catch (e) { res.status(500).json({ ok: false, error: "Échec du téléversement." }); }
   });
 
   router.post("/blog/nouveau", requireAdmin, verifyCsrf, async (req, res) => {
@@ -1696,11 +1836,12 @@ router.post("/promotions/suspendre", requireAdmin, async (req, res) => {
  // ==========================================
 // --- TABLEAU DE BORD FINANCIER ---
 // ==========================================
-router.get("/finances", requireAdmin, async (req, res) => {
+router.get("/finances", requireAdmin, requireSuperAdmin, async (req, res) => {
   try {
     // 1. Gestion du filtre par Année (Par défaut, l'année en cours)
     const currentYear = new Date().getFullYear();
-    const selectedYear = req.query.year ? parseInt(req.query.year) : currentYear;
+    const parsedYear = parseInt(req.query.year, 10);
+    const selectedYear = Number.isInteger(parsedYear) && parsedYear >= 2020 && parsedYear <= 2100 ? parsedYear : currentYear;
 
     // 2. Récupérer la liste des années où il y a eu des paiements (pour le menu déroulant)
     const yearsQuery = await pool.query(`
@@ -1709,6 +1850,8 @@ router.get("/finances", requireAdmin, async (req, res) => {
       SELECT DISTINCT EXTRACT(YEAR FROM created_at)::int AS year FROM subscription_payments
       UNION
       SELECT DISTINCT EXTRACT(YEAR FROM created_at)::int AS year FROM promotions
+      UNION
+      SELECT DISTINCT EXTRACT(YEAR FROM created_at)::int AS year FROM global_donations
       ORDER BY year DESC
     `);
     let yearsOptions = yearsQuery.rows.map(r => `<option value="${r.year}" ${r.year === selectedYear ? 'selected' : ''}>${r.year}</option>`).join("");
@@ -1718,39 +1861,41 @@ router.get("/finances", requireAdmin, async (req, res) => {
 
     // 3. Totaux Globaux (On garde tout l'historique pour les cartes du haut)
     const insQuery = await pool.query(`SELECT COALESCE(SUM(payment_amount), 0) AS total FROM professional_applications WHERE payment_status = 'paid'`);
-    const agencesQuery = await pool.query(`SELECT COALESCE(COUNT(*), 0) * 1500 AS total FROM agencies WHERE status = 'approved'`);
-    const abosQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM subscription_payments`);
+    // Chaque paiement d'agence ou d'abonnement (comptant ou par solde) figure dans subscription_payments : on les sépare ici sans double compte.
+    const AGENCY_SQL = `(transaction_id ILIKE '%agence%' OR amount = 1500)`;
+    const agencesQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM subscription_payments WHERE ${AGENCY_SQL}`);
+    const abosQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM subscription_payments WHERE NOT ${AGENCY_SQL}`);
     const promosQuery = await pool.query(`
       SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0) AS total 
       FROM promotions WHERE status IN ('pending_admin', 'active', 'expired')
     `);
-    const eventsQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM ticket_orders WHERE status = 'paid'`);
+    const donsQuery = await pool.query(`SELECT COALESCE(SUM(amount), 0) AS total FROM global_donations`);
 
     const tIns = Number(insQuery.rows[0].total);
     const tAgences = Number(agencesQuery.rows[0].total);
     const tAbos = Number(abosQuery.rows[0].total);
     const tPromos = Number(promosQuery.rows[0].total);
-    const tEvents = Number(eventsQuery.rows[0].total);
-    const totalGlobal = tIns + tAgences + tAbos + tPromos + tEvents;
+    const tDons = Number(donsQuery.rows[0].total);
+    const totalGlobal = tIns + tAgences + tAbos + tPromos + tDons;
 
     // 4. Détails par mois (UNIQUEMENT pour l'année sélectionnée)
     // On génère les 12 mois de l'année choisie
     const monthlyStats = await pool.query(`
       WITH months AS (
         SELECT TO_CHAR(d, 'YYYY-MM') AS month FROM generate_series(
-          TO_DATE('${selectedYear}-01-01', 'YYYY-MM-DD'),
-          TO_DATE('${selectedYear}-12-01', 'YYYY-MM-DD'),
+          TO_DATE($1::text || '-01-01', 'YYYY-MM-DD'),
+          TO_DATE($1::text || '-12-01', 'YYYY-MM-DD'),
           '1 month'::interval
         ) d
       )
       SELECT m.month,
         (SELECT COALESCE(SUM(payment_amount), 0) FROM professional_applications WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND payment_status = 'paid') AS ins,
-        (SELECT COALESCE(COUNT(*), 0) * 1500 FROM agencies WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status = 'approved') AS agences,
-        (SELECT COALESCE(SUM(amount), 0) FROM subscription_payments WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month) AS abos,
+        (SELECT COALESCE(SUM(amount), 0) FROM subscription_payments WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND (transaction_id ILIKE '%agence%' OR amount = 1500)) AS agences,
+        (SELECT COALESCE(SUM(amount), 0) FROM subscription_payments WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND NOT (transaction_id ILIKE '%agence%' OR amount = 1500)) AS abos,
         (SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0) FROM promotions WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status IN ('pending_admin', 'active', 'expired')) AS promos,
-        (SELECT COALESCE(SUM(amount), 0) FROM ticket_orders WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month AND status = 'paid') AS events
+        (SELECT COALESCE(SUM(amount), 0) FROM global_donations WHERE TO_CHAR(created_at, 'YYYY-MM') = m.month) AS dons
       FROM months m ORDER BY m.month DESC
-    `);
+    `, [String(selectedYear)]);
     
     let totalAnnee = 0;
     let tableRows = monthlyStats.rows.map(r => {
@@ -1758,8 +1903,8 @@ router.get("/finances", requireAdmin, async (req, res) => {
       const mAgen = Number(r.agences);
       const mAbo = Number(r.abos);
       const mPromo = Number(r.promos);
-      const mEvent = Number(r.events);
-      const mTotal = mIns + mAgen + mAbo + mPromo + mEvent;
+      const mDon = Number(r.dons);
+      const mTotal = mIns + mAgen + mAbo + mPromo + mDon;
       
       totalAnnee += mTotal;
       
@@ -1774,11 +1919,33 @@ router.get("/finances", requireAdmin, async (req, res) => {
           <td style="padding:12px; color:#0ea5e9;">${mAgen.toLocaleString('fr-FR')} F</td>
           <td style="padding:12px; color:#8b5cf6;">${mAbo.toLocaleString('fr-FR')} F</td>
           <td style="padding:12px; color:#f59e0b;">${mPromo.toLocaleString('fr-FR')} F</td>
-          <td style="padding:12px; color:#ef4444;">${mEvent.toLocaleString('fr-FR')} F</td>
+          <td style="padding:12px; color:#ec4899;">${mDon.toLocaleString('fr-FR')} F</td>
           <td style="padding:12px; font-weight:bold; color:#10b981;">${mTotal.toLocaleString('fr-FR')} F</td>
         </tr>
       `;
     }).join("");
+
+    // Billetterie : point financier par événement payant (hors trésorerie générale)
+    const evRows = (await pool.query(`
+      SELECT e.id, e.name, e.event_date, e.status, e.is_private, e.ticket_price,
+             COALESCE(SUM(o.amount) FILTER (WHERE o.status = 'paid'), 0)::int AS revenue,
+             COALESCE(SUM(o.quantity) FILTER (WHERE o.status = 'paid'), 0)::int AS sold,
+             COUNT(o.id) FILTER (WHERE o.status = 'paid')::int AS paid_orders,
+             COUNT(o.id) FILTER (WHERE o.status <> 'paid')::int AS unpaid_orders
+      FROM events e LEFT JOIN ticket_orders o ON o.event_id = e.id
+      WHERE e.ticket_price > 0 OR EXISTS (SELECT 1 FROM ticket_orders x WHERE x.event_id = e.id AND x.status = 'paid')
+      GROUP BY e.id ORDER BY e.event_date DESC LIMIT 200`)).rows;
+    const fc = (n) => Number(n).toLocaleString('fr-FR') + ' F';
+    const eventsSection = `
+      <div class="card" style="background:white; padding:20px; border-radius:12px; overflow-x:auto; margin-top:24px;">
+        <h2 style="font-size:18px; margin-top:0;">🎟️ Billetterie : point financier par événement</h2>
+        <p style="font-size:13px; color:#64748b;">Ces montants ne sont pas inclus dans le chiffre d'affaires général ci-dessus.</p>
+        <table style="width:100%; border-collapse:collapse; text-align:left; font-size:14px; min-width:640px;">
+          <thead><tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;"><th style="padding:12px;">Événement</th><th style="padding:12px;">Type</th><th style="padding:12px;">Date</th><th style="padding:12px; text-align:right;">Billets vendus</th><th style="padding:12px; text-align:right;">Commandes non payées</th><th style="padding:12px; text-align:right;">Recettes</th></tr></thead>
+          <tbody>${evRows.map(ev => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:12px; font-weight:700;">${escapeHtml(ev.name)}</td><td style="padding:12px;">${ev.is_private ? "🔒 Privé" : "🌍 Public"}</td><td style="padding:12px;">${ev.event_date ? new Date(ev.event_date).toLocaleDateString('fr-FR') : "—"}</td><td style="padding:12px; text-align:right;">${ev.sold}</td><td style="padding:12px; text-align:right; color:#94a3b8;">${ev.unpaid_orders}</td><td style="padding:12px; text-align:right; font-weight:800; color:#ef4444;">${fc(ev.revenue)}</td></tr>`).join("") || `<tr><td colspan="6" style="padding:14px; color:#64748b;">Aucun événement payant.</td></tr>`}</tbody>
+          <tfoot><tr style="background:#fef2f2;"><td colspan="5" style="padding:12px; font-weight:900;">Total billetterie</td><td style="padding:12px; text-align:right; font-weight:900;">${fc(evRows.reduce((t, x) => t + x.revenue, 0))}</td></tr></tfoot>
+        </table>
+      </div>`;
 
     // 5. Affichage HTML
     const content = `
@@ -1792,6 +1959,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
 
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px;" class="no-print">
         <h1 style="margin:0;">💰 Tableau de bord Financier</h1>
+        <a href="/admin/dons" style="background:#ec4899; color:#fff; padding:10px 16px; border-radius:8px; font-weight:700; text-decoration:none;">💝 Dons</a>
         
         <div style="display:flex; gap:10px;">
           <!-- Formulaire de filtre par année -->
@@ -1826,9 +1994,9 @@ router.get("/finances", requireAdmin, async (req, res) => {
           <div style="font-size:13px; color:#64748b;">Promotions (Total)</div>
           <div style="font-size:22px; font-weight:800; color:#0f172a;">${tPromos.toLocaleString('fr-FR')} F</div>
         </div>
-        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #ef4444; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-          <div style="font-size:13px; color:#64748b;">Événements (Total)</div>
-          <div style="font-size:22px; font-weight:800; color:#0f172a;">${tEvents.toLocaleString('fr-FR')} F</div>
+        <div style="background:white; padding:15px; border-radius:12px; border-left:4px solid #ec4899; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
+          <div style="font-size:13px; color:#64748b;">Dons (Total)</div>
+          <div style="font-size:22px; font-weight:800; color:#0f172a;">${tDons.toLocaleString('fr-FR')} F</div>
         </div>
       </div>
 
@@ -1852,7 +2020,7 @@ router.get("/finances", requireAdmin, async (req, res) => {
               <th style="padding:12px; color:#0ea5e9;">Agences</th>
               <th style="padding:12px; color:#8b5cf6;">Abos</th>
               <th style="padding:12px; color:#f59e0b;">Promos</th>
-              <th style="padding:12px; color:#ef4444;">Évén.</th>
+              <th style="padding:12px; color:#ec4899;">Dons</th>
               <th style="padding:12px; color:#10b981;">TOTAL</th>
             </tr>
           </thead>
@@ -1861,11 +2029,12 @@ router.get("/finances", requireAdmin, async (req, res) => {
           </tbody>
         </table>
       </div>
+      ${eventsSection}
     `;
     res.send(page("Finances", content, null));
   } catch (e) {
     console.error("Erreur finances:", e);
-    res.status(500).send("Erreur lors du calcul des finances. Vérifiez les logs Render.");
+    res.status(500).send("Erreur lors du calcul des finances.");
   }
 });
 
@@ -1972,36 +2141,56 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
     
-    // CA = inscriptions payées ce mois + promos payées ce mois + abonnements consommés ce mois (wallet debits + subscription_payments)
-    const insMonth = await pool.query(`
-      SELECT COALESCE(SUM(payment_amount), 0)::int AS total
+    // CA par catégorie. Les débits du solde ne sont pas recomptés : chaque abonnement ou agence
+    // (payé au comptant ou par le solde) crée déjà une ligne dans subscription_payments.
+    const revenueFor = async (from) => {
+      const w = from ? "AND created_at >= $1" : "";
+      const prm = from ? [from] : [];
+      const ins = await pool.query(`SELECT COALESCE(SUM(payment_amount), 0)::int AS t FROM professional_applications WHERE payment_status = 'paid' ${from ? "AND COALESCE(payment_date, created_at) >= $1" : ""}`, prm);
+      const agc = await pool.query(`SELECT COALESCE(SUM(amount), 0)::int AS t FROM subscription_payments WHERE (transaction_id ILIKE '%agence%' OR amount = 1500) ${w}`, prm);
+      const abo = await pool.query(`SELECT COALESCE(SUM(amount), 0)::int AS t FROM subscription_payments WHERE NOT (transaction_id ILIKE '%agence%' OR amount = 1500) ${w}`, prm);
+      const pro = await pool.query(`SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0)::int AS t FROM promotions WHERE status IN ('pending_admin', 'active', 'expired', 'cancelled', 'suspended') ${w}`, prm);
+      const don = await pool.query(`SELECT COALESCE(SUM(amount), 0)::int AS t FROM global_donations WHERE true ${w}`, prm);
+      const r = { inscriptions: ins.rows[0].t, agences: agc.rows[0].t, abonnements: abo.rows[0].t, promotions: pro.rows[0].t, dons: don.rows[0].t };
+      r.total = r.inscriptions + r.agences + r.abonnements + r.promotions + r.dons;
+      return r;
+    };
+    const revMonth = await revenueFor(monthStart);
+    const revAll = await revenueFor(null);
+    const caMois = revMonth.total;
+
+    const proBalances = (await pool.query(`
+      SELECT id, personal_code, full_name, company_name, COALESCE(recharge_balance, 0)::int AS recharge, COALESCE(referral_balance, 0)::int AS referral
       FROM professional_applications
-      WHERE payment_status = 'paid' AND created_at >= $1
-    `, [monthStart]);
-    
-    const promosMonth = await pool.query(`
-      SELECT COALESCE(SUM(CASE WHEN duration_days = 3 THEN 2000 WHEN duration_days = 7 THEN 3000 WHEN duration_days = 15 THEN 5000 WHEN duration_days = 30 THEN 8000 ELSE 0 END), 0)::int AS total
-      FROM promotions
-      WHERE status IN ('pending_admin', 'active', 'expired', 'cancelled', 'suspended') AND created_at >= $1
-    `, [monthStart]);
-    
-    const subsMonth = await pool.query(`
-      SELECT COALESCE(SUM(amount), 0)::int AS total
-      FROM subscription_payments WHERE created_at >= $1
-    `, [monthStart]);
-    
-    const walletDebitsMonth = await pool.query(`
-      SELECT COALESCE(SUM(amount), 0)::int AS total
-      FROM wallet_transactions WHERE type = 'debit' AND created_at >= $1
-    `, [monthStart]);
-    
-    const agencesMonth = await pool.query(`
-      SELECT COALESCE(COUNT(*), 0)::int * 1500 AS total
-      FROM agencies WHERE status = 'approved' AND created_at >= $1
-    `, [monthStart]);
-    
-    const caMois = Number(insMonth.rows[0].total) + Number(promosMonth.rows[0].total) + Number(subsMonth.rows[0].total) + Number(walletDebitsMonth.rows[0].total) + Number(agencesMonth.rows[0].total);
-    
+      WHERE status = 'approved' AND (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) > 0
+      ORDER BY (COALESCE(recharge_balance, 0) + COALESCE(referral_balance, 0)) DESC LIMIT 300`)).rows;
+    const fcfa = (n) => Number(n).toLocaleString('fr-FR') + ' F';
+    const catRow = (label, icon, m, t) => `<tr><td style="padding:10px;">${icon} ${label}</td><td style="padding:10px; text-align:right; font-weight:700;">${fcfa(m)}</td><td style="padding:10px; text-align:right; color:#64748b;">${fcfa(t)}</td></tr>`;
+    const revenueCard = `
+      <div class="card" style="max-width:900px; margin:20px auto; overflow-x:auto;">
+        <h3 style="margin-top:0;">📊 Revenus par catégorie</h3>
+        <table style="width:100%; border-collapse:collapse; font-size:14px;">
+          <thead><tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;"><th style="padding:10px; text-align:left;">Catégorie</th><th style="padding:10px; text-align:right;">Ce mois</th><th style="padding:10px; text-align:right;">Total cumulé</th></tr></thead>
+          <tbody>
+            ${catRow("Inscriptions professionnels", "🧾", revMonth.inscriptions, revAll.inscriptions)}
+            ${catRow("Agences (ajouts)", "🏢", revMonth.agences, revAll.agences)}
+            ${catRow("Abonnements et réabonnements", "🔄", revMonth.abonnements, revAll.abonnements)}
+            ${catRow("Promotions", "🔥", revMonth.promotions, revAll.promotions)}
+            ${catRow("Dons", "💝", revMonth.dons, revAll.dons)}
+            <tr style="border-top:2px solid #1e3a8a; background:#eff6ff;"><td style="padding:10px; font-weight:900;">TOTAL</td><td style="padding:10px; text-align:right; font-weight:900; color:#1e3a8a;">${fcfa(revMonth.total)}</td><td style="padding:10px; text-align:right; font-weight:900;">${fcfa(revAll.total)}</td></tr>
+          </tbody>
+        </table>
+        <p style="font-size:12px; color:#64748b; margin-bottom:0;">Les billetteries d'événements ne sont pas incluses : leur point financier se trouve dans <a href="/admin/finances">Finance</a>.</p>
+      </div>
+      <div class="card" style="max-width:900px; margin:20px auto; overflow-x:auto;">
+        <h3 style="margin-top:0;">👛 Solde disponible de chaque professionnel</h3>
+        <table style="width:100%; border-collapse:collapse; font-size:13px; min-width:560px;">
+          <thead><tr style="background:#f8fafc; border-bottom:2px solid #e2e8f0;"><th style="padding:10px; text-align:left;">ID</th><th style="padding:10px; text-align:left;">Professionnel</th><th style="padding:10px; text-align:right;">Rechargé</th><th style="padding:10px; text-align:right;">Parrainage</th><th style="padding:10px; text-align:right;">Total</th></tr></thead>
+          <tbody>${proBalances.map(b => `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:10px; font-weight:700; color:#1e3a8a;">${escapeHtml(b.personal_code || "—")}</td><td style="padding:10px;">${escapeHtml(b.company_name || b.full_name)}</td><td style="padding:10px; text-align:right;">${fcfa(b.recharge)}</td><td style="padding:10px; text-align:right;">${fcfa(b.referral)}</td><td style="padding:10px; text-align:right; font-weight:800;">${fcfa(b.recharge + b.referral)}</td></tr>`).join("") || `<tr><td colspan="5" style="padding:14px; color:#64748b;">Aucun solde.</td></tr>`}</tbody>
+          <tfoot><tr style="background:#faf5ff;"><td colspan="4" style="padding:10px; font-weight:800;">Total dû aux pros</td><td style="padding:10px; text-align:right; font-weight:900; color:#8b5cf6;">${fcfa(float)}</td></tr></tfoot>
+        </table>
+      </div>`;
+
     // 4. Provision impôts 25%
     const provision = Math.round(caMois * 0.25);
     
@@ -2072,7 +2261,7 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
         <div style="background:#f0fdf4; padding:20px; border-radius:12px; text-align:center;">
           <div style="font-size:12px; color:#64748b; text-transform:uppercase;">📈 CA du mois</div>
           <div style="font-size:28px; font-weight:900; color:#10b981;">${caMois.toLocaleString('fr-FR')} F</div>
-          <div style="font-size:11px; color:#64748b; margin-top:5px;">Inscriptions + Promos + Abos + Agences</div>
+          <div style="font-size:11px; color:#64748b; margin-top:5px;">Inscriptions + Agences + Abonnements + Promos + Dons</div>
         </div>
         
         <div style="background:#fef3c7; padding:20px; border-radius:12px; text-align:center;">
@@ -2082,6 +2271,7 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
         </div>
       </div>
       
+      ${revenueCard}
       <!-- FORMULAIRE MISE À JOUR TRÉSORERIE -->
       <div class="card" style="max-width:700px; margin:30px auto; background:#f8fafc;">
         <h3 style="margin-top:0;">💰 Mettre à jour ma trésorerie réelle</h3>
@@ -2147,7 +2337,7 @@ router.get("/tresorerie", requireAdmin, requireSuperAdmin, async (req, res) => {
     `, null));
   } catch (e) {
     console.error("Erreur trésorerie:", e);
-    res.status(500).send(page("Erreur", `<section class="card"><h2>Erreur</h2><p>${escapeHtml(e.message)}</p></section>`, null));
+    res.status(500).send(page("Erreur", `<section class="card"><h2>Erreur</h2><p>Une erreur est survenue. Réessayez.</p></section>`, null));
   }
 });
 
