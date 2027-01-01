@@ -212,7 +212,9 @@ async function processSaspayPayment(paymentId, descHint, signedHint) {
 }
     const kind = description.split("|")[0];
     const refId = parseInt(description.split("|")[1], 10);
-    journalPaiement({ provider: "saspay", reference: paymentId, status: "succes", kind, amount: verification.amount, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(kind) && Number.isInteger(refId) ? refId : null, message: description });
+    // La ligne "initié" de ce paiement devient "réussi" (une seule ligne par paiement)
+    const promoted = await pool.query(`UPDATE payment_journal SET status = 'succes', reference = $1, amount = $2, message = $3 WHERE provider = 'saspay' AND reference = $4 AND status = 'initie' AND NOT EXISTS (SELECT 1 FROM payment_journal WHERE provider = 'saspay' AND reference = $1 AND status = 'succes')`, [String(paymentId), Math.floor(Number(verification.amount || 0)), "Paiement confirmé et enregistré (" + kind + ")", "init-" + paymentId]).catch((e) => { console.error("Journal promotion :", e.message); return { rowCount: 0 }; });
+    if (!promoted.rowCount) journalPaiement({ provider: "saspay", reference: paymentId, status: "succes", kind, amount: verification.amount, proId: ["RENOUVELLEMENT", "RECHARGE"].includes(kind) && Number.isInteger(refId) ? refId : null, message: description });
     pool.query(`UPDATE saspay_intents SET processed = TRUE, status = 'SUCCESS' WHERE payment_id = $1`, [String(paymentId)]).catch(() => {});
     return { received: true, processed: true, description };
   } catch (error) {
