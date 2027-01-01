@@ -40,10 +40,21 @@ app.post("/webhooks/saspay", express.raw({ type: "application/json" }), async (r
 
     const verification = await verifySasPayTransaction(paymentId);
     if (!verification.success) {
+      console.warn("[SASPAY_WEBHOOK] paiement non vérifié:", paymentId);
       return res.status(200).json({ received: true, verified: false });
     }
 
     if (!description && verification.description) description = String(verification.description);
+    // Si Saspay ne renvoie pas la description, on la retrouve via l'intention enregistrée à l'initiation
+    if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
+      try {
+        const it = await pool.query(`SELECT description FROM saspay_intents WHERE payment_id = $1`, [String(paymentId)]);
+        if (it.rows.length) description = it.rows[0].description;
+      } catch (e) { console.error("[SASPAY_WEBHOOK] intent:", e.message); }
+    }
+    if (!/^(INSCRIPTION|DON|RENOUVELLEMENT|RECHARGE|PROMO|AGENCE)\|/.test(description)) {
+      console.warn("[SASPAY_WEBHOOK] description non reconnue pour le paiement", paymentId, JSON.stringify(description).slice(0, 80));
+    }
 
     // --- LOGIQUE SELON LE TYPE ---
     if (description.startsWith("INSCRIPTION|")) {
@@ -1184,6 +1195,18 @@ img { max-width: 100%; }
           .footer-content { grid-template-columns: 1fr; text-align: center; }
           .footer-col a { display: inline-block; margin: 0 10px; }
         }
+        @media (max-width: 600px) {
+          html, body { overflow-x: hidden; }
+          .card { padding: 16px; border-radius: 16px; }
+          h1 { font-size: 24px; } h2 { font-size: 20px; }
+          button, .button { max-width: 100%; box-sizing: border-box; padding: 12px 16px; margin-right: 0; white-space: normal; }
+          .actions { grid-template-columns: 1fr !important; }
+          section, .card, form { max-width: 100% !important; box-sizing: border-box; }
+          table { display: block; overflow-x: auto; max-width: 100%; }
+          [style*="display:flex"], [style*="display: flex"] { flex-wrap: wrap; }
+          a[style*="display:inline-block"], a.button { max-width: 100%; box-sizing: border-box; }
+          input, textarea, select { max-width: 100%; box-sizing: border-box; padding: 13px 14px; }
+        }
         img { max-width: 100%; height: auto; content-visibility: auto; }
         /* --- STYLE POUR LE FOOTER ACCORDÉON --- */
 .footer-col summary {
@@ -1851,6 +1874,13 @@ app.post("/api/paiement/saspay/initier", express.json(), async (req, res) => {
 
     // Si SasPay a accepté la requête
     if (response.ok) {
+      const d0 = data.data || data;
+      const pid = d0.payment_id || d0.id || data.payment_id || data.id;
+      if (pid) {
+        pool.query(`INSERT INTO saspay_intents (payment_id, description, amount) VALUES ($1, $2, $3) ON CONFLICT (payment_id) DO NOTHING`, [String(pid), desc, montantSecurise]).catch((e) => console.error("[SASPAY_INIT] intent:", e.message));
+      } else {
+        console.warn("[SASPAY_INIT] identifiant de paiement absent de la réponse, champs :", Object.keys(d0).join(","));
+      }
       return res.json({ ok: true, status: data.data ? data.data.status : 'PENDING' });
     } else {
       console.error("Erreur initiation SasPay :", data);
@@ -2656,6 +2686,7 @@ async function startServer() {
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS password_hash TEXT`);
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS email VARCHAR(254)`);
     await pool.query(`ALTER TABLE client_codes ADD COLUMN IF NOT EXISTS id SERIAL`);
+    await pool.query(`CREATE TABLE IF NOT EXISTS saspay_intents (payment_id VARCHAR(120) PRIMARY KEY, description TEXT, amount INTEGER, created_at TIMESTAMP DEFAULT NOW())`);
     await pool.query(`CREATE TABLE IF NOT EXISTS service_requests (
       id SERIAL PRIMARY KEY, client_id INTEGER, client_first_name VARCHAR(100), client_phone VARCHAR(50),
       city VARCHAR(100), quartier VARCHAR(80), category VARCHAR(80), description VARCHAR(200),
