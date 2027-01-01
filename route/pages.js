@@ -205,7 +205,7 @@ const addTextFilter = (text, columns, values) => {
   </div>
 </div>
 
-       <div style="position: relative; background: linear-gradient(135deg, #0b1f4d 0%, #1e40af 60%, #2563eb 100%); border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 20px 40px -16px rgba(11,31,77,0.45); overflow: hidden;">
+       <div style="position: relative; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 28px; padding: 48px 28px; margin-bottom: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 36px; box-shadow: 0 8px 24px -12px rgba(15,23,42,0.12); overflow: hidden;">
     <!-- 🔥 BULLE RONDE CLIGNOTANTE DES PROMOS -->
 ${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_date > NOW() LIMIT 1`)).rows.length > 0 ? `
   <a href="/promotions" class="promo-bubble" title="Voir les promotions">
@@ -213,16 +213,16 @@ ${(await pool.query(`SELECT 1 FROM promotions WHERE status = 'active' AND end_da
   </a>
 ` : ""}
   <div style="flex: 1 1 380px;">
-    <div style="background: rgba(255,255,255,0.14); color: #fde68a; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros actifs vérifiés</div>
-    <h1 style="font-size: 40px; color: white; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #fbbf24;">qu'il vous faut.</span></h1>
-    <p style="color: #dbeafe; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
+    <div style="background: #fef3c7; color: #92400e; padding: 6px 16px; border-radius: 20px; font-weight: 700; font-size: 13px; display:inline-block; margin-bottom: 18px;">✔ Déjà ${totalAllPros} pros actifs vérifiés</div>
+    <h1 style="font-size: 40px; color: #0f172a; margin-bottom: 14px;">Trouvez le professionnel <span style="color: #1e3a8a;">qu'il vous faut.</span></h1>
+    <p style="color: #475569; font-size: 16px; margin-bottom: 26px; max-width: 460px;">Des artisans et prestataires de confiance, près de chez vous. Contactez-les directement par appel ou WhatsApp.</p>
     <a href="/recherche" class="button" style="background:#16a34a; color:white; padding:16px 36px; font-size:17px; border-radius:14px; margin:0; display:inline-block;">🔍 Rechercher un professionnel</a>
-    <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#bfdbfe; font-size:13px; font-weight:600;">
+    <div style="display:flex; flex-wrap:wrap; gap:18px; margin-top:22px; color:#475569; font-size:13px; font-weight:600;">
       <span>🛡️ Profils vérifiés</span><span>⭐ Avis clients</span><span>📞 Contact direct</span>
     </div>
   </div>
   <div style="flex: 1 1 320px; position: relative; min-height: 340px;">
-    <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_600/v1793214672/ali-mkumbwa-PxlKOcj0a3Q-unsplash_1.jpg" alt="Professionnel au travail" style="width: 85%; height: 300px; object-fit: cover; border-radius: 24px; margin-left: auto; display: block; border: 4px solid rgba(255,255,255,0.25);">
+    <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_600/v1793214672/ali-mkumbwa-PxlKOcj0a3Q-unsplash_1.jpg" alt="Professionnel au travail" style="width: 85%; height: 300px; object-fit: cover; border-radius: 24px; margin-left: auto; display: block; border: 4px solid #e2e8f0;">
     <img src="https://res.cloudinary.com/gxm35ndf/image/upload/f_auto,q_auto,w_500/v1793214724/ali-mkumbwa-1SAFRlUY0lk-unsplash.jpg" alt="Artisan" style="width: 52%; height: 200px; object-fit: cover; border-radius: 20px; position: absolute; bottom: 0; left: 0; border: 4px solid white; box-shadow: 0 12px 28px rgba(0,0,0,0.3);">
   </div>
 </div>
